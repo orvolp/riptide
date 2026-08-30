@@ -1,0 +1,2276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#061621">
+<title>Riptide — Outswim the Shark</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --abyss:#061621;
+    --deep:#0d2a3a;
+    --reef:#123c4d;
+    --foam:#eaf6f6;
+    --cyan:#3fe8d4;
+    --cyan-dim:#1d7a70;
+    --gold:#f2c14e;
+    --danger:#ff5a5f;
+    --danger-deep:#b8262b;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{
+    margin:0; height:100%; overflow:hidden;
+    /* iOS Safari's toolbar changes the viewport height; dvh tracks it, vh does not */
+    height:100dvh;
+    position:fixed; width:100%;
+    overscroll-behavior:none;              /* no pull-to-refresh mid-round */
+    -webkit-touch-callout:none;            /* no long-press callout on the canvas */
+    -webkit-text-size-adjust:100%;
+    background:var(--abyss);
+    font-family:'Space Grotesk', sans-serif;
+    color:var(--foam);
+    user-select:none;
+  }
+  #wrap{
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    padding-top:env(safe-area-inset-top);
+    padding-left:env(safe-area-inset-left);
+    padding-right:env(safe-area-inset-right);
+  }
+  canvas{display:block; width:100%; height:100%; touch-action:none;}
+
+  #stage{position:relative; flex:1; min-height:0;}
+
+  /* HUD */
+  .hud{
+    position:absolute; top:0; left:0; right:0;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    padding:14px 16px; pointer-events:none;
+    z-index:5;
+  }
+  .pill{
+    background:rgba(6,22,33,0.72);
+    border:1px solid rgba(63,232,212,0.25);
+    border-radius:14px;
+    padding:8px 14px;
+    backdrop-filter:blur(6px);
+  }
+  .label{
+    font-size:10px; letter-spacing:0.14em; text-transform:uppercase;
+    color:var(--cyan); opacity:0.85; margin-bottom:2px;
+  }
+  .value{font-family:'Archivo Black'; font-size:20px; line-height:1;}
+  .value.gold{color:var(--gold);}
+  .value.mult{color:var(--cyan); font-size:26px;}
+
+  /* Tension meter - signature element */
+  #tension{
+    position:absolute; left:50%; transform:translateX(-50%);
+    top:14px; width:min(340px, 60vw);
+    z-index:5; pointer-events:none;
+  }
+  #tension .track{
+    height:10px; border-radius:6px; background:rgba(255,255,255,0.08);
+    border:1px solid rgba(255,255,255,0.12);
+    overflow:hidden; position:relative;
+  }
+  #tension .fill{
+    height:100%; width:30%;
+    background:linear-gradient(90deg, var(--cyan), var(--gold), var(--danger));
+    border-radius:6px;
+    transition:width 0.15s linear;
+  }
+  #tension .tag{
+    text-align:center; font-size:10px; letter-spacing:0.16em; text-transform:uppercase;
+    color:var(--foam); opacity:0.6; margin-top:5px;
+  }
+
+  /* Lives */
+  #lives{display:flex; gap:6px; margin-top:6px; align-items:center;}
+  .life{
+    width:14px; height:14px; border-radius:50%;
+    background:var(--cyan); box-shadow:0 0 8px var(--cyan);
+    animation:lifePulse 2s ease-in-out infinite;
+  }
+  .life.lost{background:rgba(255,255,255,0.12); box-shadow:none; animation:none;}
+  @keyframes lifePulse{
+    0%,100%{ box-shadow:0 0 6px var(--cyan); }
+    50%{ box-shadow:0 0 13px var(--cyan); }
+  }
+  @media (prefers-reduced-motion: reduce){ .life{ animation:none; } }
+  #lives::after{
+    content:'ONE LIFE';
+    font-size:9px; letter-spacing:0.12em;
+    color:rgba(234,246,246,0.5);
+  }
+
+  /* Bottom control panel */
+  .panel{
+    position:relative; z-index:5;
+    background:linear-gradient(180deg, var(--deep), var(--abyss));
+    border-top:1px solid rgba(63,232,212,0.2);
+    padding:14px 16px calc(14px + env(safe-area-inset-bottom));
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .row{display:flex; gap:10px; align-items:center;}
+  .stakebox{
+    flex:1; display:flex; align-items:center; gap:8px;
+    background:rgba(255,255,255,0.05);
+    border:1px solid rgba(255,255,255,0.1);
+    border-radius:12px; padding:8px 10px;
+  }
+  .stakebox button{
+    width:44px; height:44px; border-radius:10px; border:none;   /* 44pt = Apple min target */
+    background:rgba(63,232,212,0.15); color:var(--cyan);
+    font-size:20px; font-weight:700; cursor:pointer;
+    touch-action:manipulation;                                   /* no double-tap zoom */
+  }
+  .stakebox input{
+    flex:1; text-align:center; background:none; border:none; outline:none;
+    color:var(--gold); font-family:'Archivo Black'; font-size:18px; /* >=16px: stops iOS zoom-on-focus */
+  }
+  #mainBtn{
+    flex:1.4; border:none; border-radius:14px; padding:20px 10px; min-height:60px;
+    touch-action:manipulation;
+    font-family:'Archivo Black'; font-size:16px; letter-spacing:0.02em;
+    cursor:pointer; color:var(--abyss);
+    background:linear-gradient(180deg, var(--cyan), var(--cyan-dim));
+    box-shadow:0 4px 0 var(--cyan-dim), 0 6px 16px rgba(63,232,212,0.3);
+    transition:transform 0.08s;
+  }
+  #mainBtn:active{transform:translateY(3px); box-shadow:0 1px 0 var(--cyan-dim);}
+  #mainBtn.cashout{
+    background:linear-gradient(180deg, var(--gold), #b8862a);
+    box-shadow:0 4px 0 #8a651f, 0 6px 16px rgba(242,193,78,0.35);
+  }
+  #mainBtn.dive{
+    background:linear-gradient(180deg, var(--danger), var(--danger-deep));
+    box-shadow:0 4px 0 var(--danger-deep), 0 6px 16px rgba(255,90,95,0.3);
+  }
+  #mainBtn:disabled{opacity:0.4; box-shadow:none; cursor:default;}
+  /* Smaller iPhones (SE / mini / 13-14 in landscape-ish heights): reclaim vertical space
+     so the tank stays the star and the panel never squeezes the play area. */
+  @media (max-height: 740px){
+    .panel{ padding:10px 12px calc(10px + env(safe-area-inset-bottom)); gap:7px; }
+    #mainBtn{ padding:16px 10px; min-height:54px; font-size:15px; }
+    .hint{ display:none; }            /* the controls are discoverable by touch */
+    .history{ display:none; }         /* history lives in the fair panel too */
+    #dashBtn{ width:76px; height:76px; }
+  }
+  @media (max-width: 380px){
+    .presets{ display:none; }         /* keep the auto row on one line on narrow phones */
+    .value.mult{ font-size:22px; }
+  }
+  /* Landscape: the panel would eat most of the screen, so slim it right down */
+  @media (orientation: landscape) and (max-height: 500px){
+    .panel{ padding:7px 12px calc(7px + env(safe-area-inset-bottom)); }
+    .autorow, .hint, .history{ display:none; }
+    #mainBtn{ padding:12px 10px; min-height:46px; }
+    #dashBtn{ width:64px; height:64px; }
+  }
+
+  /* score + progression */
+  .bestLine{ font-size:9px; letter-spacing:0.08em; color:rgba(234,246,246,0.5); margin-top:4px; }
+  .bestLine b{ color:var(--gold); }
+  .endPoints{ font-size:13px; color:rgba(234,246,246,0.75); margin:-10px 0 16px; }
+  .endPoints b{ color:var(--cyan); }
+  .rec{ color:var(--gold); font-weight:700; }
+  .ghostBtn{
+    display:block; width:100%; margin-top:10px;
+    background:rgba(255,255,255,0.08) !important; color:var(--foam) !important;
+    border:1px solid rgba(63,232,212,0.3) !important;
+  }
+  .charCard{ max-width:440px; text-align:left; }
+  .charList{ display:flex; flex-direction:column; gap:9px; margin:14px 0; }
+  .charRow{
+    display:flex; align-items:center; gap:11px; padding:10px;
+    border-radius:12px; cursor:pointer; text-align:left;
+    background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.09);
+    touch-action:manipulation; min-height:64px; width:100%;
+  }
+  .charRow.sel{ border-color:var(--cyan); background:rgba(63,232,212,0.12); }
+  .charRow.locked{ opacity:0.45; }
+  .charRow canvas{ width:58px; height:46px; flex:none; }
+  .charInfo{ flex:1; min-width:0; }
+  .charName{ font-family:'Archivo Black'; font-size:13px; color:var(--foam); }
+  .charBlurb{ font-size:10.5px; color:rgba(234,246,246,0.6); line-height:1.35; margin-top:2px; }
+  .charCost{ font-size:10px; color:var(--gold); white-space:nowrap; font-weight:700; }
+  .statBar{ display:flex; gap:3px; margin-top:5px; }
+  .statBar i{ height:3px; flex:1; border-radius:2px; background:rgba(255,255,255,0.12); }
+  .statBar i.on{ background:var(--cyan); }
+  .hint{
+    text-align:center; font-size:11px; letter-spacing:0.05em; color:rgba(234,246,246,0.45);
+  }
+
+  /* Aviator-style round history */
+  .history{
+    display:flex; gap:6px; align-items:center; overflow-x:auto; padding-bottom:2px;
+    scrollbar-width:none;
+  }
+  .history::-webkit-scrollbar{ display:none; }
+  .histLabel{
+    font-size:9px; letter-spacing:0.12em; text-transform:uppercase;
+    color:rgba(234,246,246,0.35); white-space:nowrap; margin-right:2px;
+  }
+  .chip{
+    font-family:'Space Grotesk'; font-weight:700; font-size:11px;
+    padding:3px 8px; border-radius:999px; white-space:nowrap;
+    background:rgba(255,255,255,0.07); border:1px solid transparent;
+  }
+  .chip.low{ color:#7fa8b5; }
+  .chip.mid{ color:var(--cyan); border-color:rgba(63,232,212,0.3); }
+  .chip.high{ color:var(--gold); border-color:rgba(242,193,78,0.45); }
+  .chip.huge{ color:#ff9de2; border-color:rgba(255,157,226,0.5); }
+
+  /* auto cash-out row */
+  .autorow{ gap:8px; }
+  .autoTog{
+    display:flex; align-items:center; gap:6px; font-size:11px;
+    color:rgba(234,246,246,0.7); white-space:nowrap; cursor:pointer;
+  }
+  .autoTog input{ accent-color:var(--cyan); width:22px; height:22px; touch-action:manipulation; }
+  #autoInput{
+    width:74px; min-height:40px; text-align:center; background:rgba(255,255,255,0.05);
+    border:1px solid rgba(255,255,255,0.12); border-radius:8px; padding:6px;
+    color:var(--cyan); font-family:'Archivo Black'; font-size:16px; outline:none;
+    touch-action:manipulation;   /* 16px keeps iOS from zooming the page on focus */
+  }
+  #autoInput:disabled{ opacity:0.35; }
+  .autorow .x{ color:rgba(234,246,246,0.4); font-size:12px; margin-left:-4px; }
+  .presets{ display:flex; gap:5px; }
+  .preset{
+    min-width:40px; min-height:40px; border-radius:9px; cursor:pointer;
+    background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12);
+    color:rgba(234,246,246,0.75); font-family:'Space Grotesk'; font-weight:700; font-size:12px;
+    touch-action:manipulation;
+  }
+  .preset.on{ background:rgba(63,232,212,0.18); border-color:var(--cyan); color:var(--cyan); }
+  .fairBtn{
+    margin-left:auto; font-size:11px; letter-spacing:0.06em;
+    padding:11px 13px; border-radius:8px; cursor:pointer; touch-action:manipulation;
+    background:rgba(63,232,212,0.1); color:var(--cyan);
+    border:1px solid rgba(63,232,212,0.3);
+  }
+  .fairCard{ max-width:420px; text-align:left; }
+  .fairRow{
+    display:flex; justify-content:space-between; align-items:center; gap:10px;
+    padding:7px 0; border-bottom:1px solid rgba(255,255,255,0.07); font-size:11px;
+  }
+  .fairRow span{ color:rgba(234,246,246,0.55); white-space:nowrap; }
+  .fairRow code{
+    font-family:monospace; font-size:10px; color:var(--cyan);
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:220px;
+  }
+  .fairRow input{
+    background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12);
+    border-radius:6px; padding:8px 9px; color:var(--foam);
+    font-family:monospace; font-size:16px; width:170px; outline:none; /* 16px: no iOS zoom */
+  }
+  .hidden{ display:none; }
+
+  /* Dash control */
+  #dashBtn{
+    position:absolute; right:18px; z-index:6;
+    bottom:calc(26px + env(safe-area-inset-bottom));  /* inside the natural thumb arc */
+    width:82px; height:82px; border-radius:50%;
+    touch-action:manipulation;
+    border:2px solid rgba(242,193,78,0.55);
+    background:radial-gradient(circle at 35% 30%, rgba(242,193,78,0.35), rgba(6,22,33,0.75));
+    color:var(--gold); font-family:'Archivo Black'; font-size:13px; letter-spacing:0.05em;
+    box-shadow:0 4px 14px rgba(0,0,0,0.35);
+    -webkit-user-select:none; touch-action:none; cursor:pointer;
+  }
+  #dashBtn.cooling{ opacity:0.4; border-color:rgba(234,246,246,0.25); color:rgba(234,246,246,0.5); }
+  #dashBtn:active{ transform:scale(0.94); }
+
+  /* Overlays */
+  .overlay{
+    position:absolute; inset:0; z-index:20;
+    display:flex; align-items:center; justify-content:center;
+    background:rgba(4,14,21,0.85); backdrop-filter:blur(3px);
+    text-align:center; padding:24px;
+    overflow-y:auto; -webkit-overflow-scrolling:touch;
+    padding-top:calc(24px + env(safe-area-inset-top));
+    padding-bottom:calc(24px + env(safe-area-inset-bottom));
+  }
+  .card{ max-height:100%; }
+  .card button{ min-height:48px; touch-action:manipulation; }
+  .overlay.hidden{display:none;}
+  .card{max-width:340px;}
+  .card h1{
+    font-family:'Archivo Black'; font-size:30px; margin:0 0 6px;
+    letter-spacing:-0.01em;
+  }
+  .card h1.win{color:var(--gold);}
+  .card h1.lose{color:var(--danger);}
+  .card p{color:rgba(234,246,246,0.7); font-size:14px; margin:0 0 20px; line-height:1.5;}
+  .card .big{font-family:'Archivo Black'; font-size:44px; margin:8px 0 20px;}
+  .card .big.win{color:var(--gold);}
+  .card .big.lose{color:var(--danger);}
+  .card button{
+    font-family:'Archivo Black'; font-size:15px; padding:14px 28px;
+    border:none; border-radius:12px; background:var(--cyan); color:var(--abyss);
+    cursor:pointer;
+  }
+  .disclaimer{
+    font-size:10px; color:rgba(234,246,246,0.35); margin-top:16px; line-height:1.5;
+  }
+</style>
+<script>
+// --- Home-screen app setup -------------------------------------------------
+// Single-file game, so the icon and manifest are generated inline rather than served
+// as separate files. Add to Home Screen on iPhone gives a full-screen, chrome-free app.
+(function(){
+  const icon =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="#1a5570"/><stop offset="1" stop-color="#04101a"/>' +
+    '</linearGradient></defs>' +
+    '<rect width="512" height="512" fill="url(#g)"/>' +
+    '<path d="M120 300 Q180 250 300 268 Q340 275 320 288 Q180 320 120 300Z" fill="#4a5a63"/>' +
+    '<path d="M250 268 Q262 210 300 224 L306 264Z" fill="#42525a"/>' +
+    '<path d="M120 300 L74 268 L96 296 L70 330Z" fill="#42525a"/>' +
+    '<circle cx="296" cy="272" r="7" fill="#080a0a"/>' +
+    '<ellipse cx="392" cy="352" rx="46" ry="30" fill="#f4741e"/>' +
+    '<path d="M352 352 L322 330 L328 352 L322 374Z" fill="#14100e"/>' +
+    '<rect x="378" y="326" width="13" height="52" fill="#fdf6ec"/>' +
+    '<circle cx="410" cy="344" r="7" fill="#14100e"/>' +
+    '</svg>';
+  let url;
+  try { url = 'data:image/svg+xml;base64,' + btoa(icon); } catch(_){ return; }
+  const link = document.createElement('link');
+  link.rel = 'apple-touch-icon'; link.href = url;
+  document.head.appendChild(link);
+
+  const manifest = {
+    name: 'Riptide', short_name: 'Riptide',
+    display: 'standalone', orientation: 'portrait',
+    background_color: '#061621', theme_color: '#061621', start_url: '.',
+    icons: [{ src: url, sizes: '512x512', type: 'image/svg+xml', purpose: 'any' }]
+  };
+  // Blob/createObjectURL is unavailable in a few embedded contexts; the icon above is
+  // the part that matters for Add to Home Screen, so failing here must not break anything.
+  try {
+    const m = document.createElement('link');
+    m.rel = 'manifest';
+    m.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], {type:'application/json'}));
+    document.head.appendChild(m);
+  } catch(_){}
+})();
+</script>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="game"></canvas>
+
+    <div id="tension">
+      <div class="track"><div class="fill" id="tensionFill"></div></div>
+      <div class="tag" id="tensionTag">shark distance</div>
+    </div>
+
+    <div class="hud">
+      <div class="pill">
+        <div class="label">Bankroll</div>
+        <div class="value gold" id="balanceVal">1,000</div>
+        <div id="lives">
+          <div class="life"></div>
+        </div>
+      </div>
+      <div class="pill" style="text-align:right;">
+        <div class="label">Cash-out value</div>
+        <div class="value mult" id="multVal">1.00×</div>
+        <div class="bestLine">BEST <b id="bestVal">—</b> · <b id="ptsVal">0</b> PTS</div>
+      </div>
+    </div>
+
+    <button id="dashBtn">DASH</button>
+
+    <div class="overlay" id="startOverlay">
+      <div class="card">
+        <h1>RIPTIDE</h1>
+        <p>Every round has a hidden <b>surge point</b> — drawn from a provably fair hash <i>before</i> you dive, so it can't react to how you play. Your multiplier climbs while you swim. Bank it any time. Reach the surge and the shark takes you. Skill can't carry you past the surge, but it decides whether you get there at all: lunges and reef will end you sooner. Set an auto cash-out, or trust your nerve.</p>
+        <button id="beginBtn">Enter the water</button>
+        <button id="charBtn" class="ghostBtn">Choose creature</button>
+        <div class="disclaimer">Play-money game for entertainment only. No real currency is used or won.</div>
+      </div>
+    </div>
+
+    <div class="overlay hidden" id="endOverlay">
+      <div class="card">
+        <h1 id="endTitle">—</h1>
+        <div class="big" id="endAmount">—</div>
+        <div class="endPoints" id="endPoints"></div>
+        <p id="endMsg"></p>
+        <button id="againBtn">Swim again</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div id="history" class="history"><span class="histLabel">Previous surges</span></div>
+    <div class="row">
+      <div class="stakebox">
+        <button id="stakeMinus">−</button>
+        <input id="stakeInput" type="text" inputmode="numeric" value="50">
+        <button id="stakePlus">+</button>
+      </div>
+      <button id="mainBtn">Dive In</button>
+    </div>
+    <div class="row autorow">
+      <label class="autoTog">
+        <input type="checkbox" id="autoChk">
+        <span>Auto cash-out at</span>
+      </label>
+      <input id="autoInput" type="text" inputmode="decimal" value="2.00" disabled>
+      <span class="x">×</span>
+      <div class="presets">
+        <button class="preset" data-v="1.5">1.5</button>
+        <button class="preset" data-v="2">2</button>
+        <button class="preset" data-v="5">5</button>
+      </div>
+      <button id="fairBtn" class="fairBtn">Fair</button>
+    </div>
+    <div class="hint" id="hintText">Left thumb steers · Right thumb taps to dash</div>
+  </div>
+</div>
+
+<div class="overlay hidden" id="charOverlay">
+  <div class="card charCard">
+    <h1 style="font-size:22px;">Choose your creature</h1>
+    <p style="font-size:12px;">Each one swims differently — none is strictly better. Earn points by diving deep to unlock the rest.</p>
+    <div id="charList" class="charList"></div>
+    <button id="charClose" style="background:rgba(255,255,255,.12);color:var(--foam);">Done</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="fairOverlay">
+  <div class="card fairCard">
+    <h1 style="font-size:20px;">Provably fair</h1>
+    <p style="font-size:12px;">Each surge point is fixed <b>before</b> the round from the seeds below — it can't react to how you play. The server seed is committed as a hash up front; reveal it any time to check past rounds weren't altered.</p>
+    <div class="fairRow"><span>Server seed (hashed)</span><code id="fairCommit">—</code></div>
+    <div class="fairRow"><span>Client seed (yours, editable)</span><input id="clientSeedInput" type="text"></div>
+    <div class="fairRow"><span>Round number (nonce)</span><code id="fairNonce">0</code></div>
+    <div class="fairRow"><span>Last round hash</span><code id="fairHash">—</code></div>
+    <div class="fairRow"><span>Last surge point</span><code id="fairCrash">—</code></div>
+    <div id="fairReveal" class="fairRow hidden"><span>Revealed server seed</span><code id="fairSeed">—</code></div>
+    <p style="font-size:11px;opacity:.6;margin:12px 0;">surge = max(1, floor(0.96 / (1 − u) × 100) / 100), where u is the first 52 bits of SHA-256(serverSeed:clientSeed:nonce). House edge 4%.</p>
+    <button id="revealBtn" style="background:var(--gold);">Reveal seed &amp; rotate</button>
+    <button id="fairClose" style="background:rgba(255,255,255,.12);color:var(--foam);margin-left:8px;">Close</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('game');
+  let ctx = canvas.getContext('2d');   // temporarily retargeted when drawing roster previews
+  const stage = document.getElementById('stage');
+
+  var boundsReady = false;
+  function resize(){
+    // iPhones report DPR 3; rendering a full 3x canvas costs a lot of fill rate for no
+    // visible gain here. Capping at 2 keeps 60fps on older devices.
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = stage.clientWidth * dpr;
+    canvas.height = stage.clientHeight * dpr;
+    canvas.style.width = stage.clientWidth+'px';
+    canvas.style.height = stage.clientHeight+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    if(boundsReady) computeBounds();  // skipped on the very first call (bounds not yet declared)
+  }
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', ()=> setTimeout(resize, 250));
+  // Safari's collapsing toolbar changes the usable height without firing a normal resize
+  if(window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+  resize();
+
+  // ---------- State ----------
+  // --- Save data -------------------------------------------------------------
+  // localStorage is used when available (a real iPhone home-screen app), but some
+  // embedded preview frames block it — so this falls back to memory rather than
+  // throwing and killing the game. Progress simply won't persist in that case.
+  const SAVE_KEY = 'riptide.save.v1';
+  let memStore = null;
+  function loadSave(){
+    const blank = { points:0, best:0, bestPay:0, runs:0, unlocked:['clownfish'], picked:'clownfish', bank:1000 };
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      return raw ? Object.assign(blank, JSON.parse(raw)) : blank;
+    } catch(_){ return memStore || blank; }
+  }
+  function writeSave(){
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); }
+    catch(_){ memStore = save; }
+  }
+  let save = loadSave();
+
+  let balance = save.bank;
+  let stake = 50;
+  let running = false;
+  let lives = 1;
+  let targetX = 0, targetY = 0; // free-roam target position, set by drag/keys
+  let swimX = 0, swimY = 0;     // smoothed visual position, eases toward target
+  let velX = 0, velY = 0;       // real velocity — the clownfish carries momentum
+  let stunSeverity = 0.45;      // how badly the last hazard crippled you (0 = dead stop)
+  let stunLength = 1;           // ms the last hazard's effect lasts, for easing it off
+  let hazardMsg = '';           // name of the last hazard hit, shown briefly
+  let hazardMsgT = 0;
+  let sharkX = 0, sharkY = 0;   // the shark's REAL position — it can only catch you by reaching you
+  let bounds = { xMin:0, xMax:0, yMin:0, yMax:0 };
+  const keys = {};
+  let distance = 0;       // survival distance -> drives multiplier
+  // --- Characters ------------------------------------------------------------
+  // Every stat is a real trade-off; nothing is a straight upgrade. `r` is the hitbox
+  // radius and is always kept strictly inside that creature's drawn silhouette.
+  const CHARACTERS = [
+    { id:'clownfish', name:'Clownfish', cost:0,
+      blurb:'All-rounder. Nimble, forgiving, no weaknesses.',
+      speed:300, accel:1500, drag:5.2, r:10, stun:1.0, turn:1.0,
+      dashMul:2.4, dashCd:2600, dashMs:260 },
+    { id:'seahorse', name:'Seahorse', cost:250,
+      blurb:'Tiny target — slips through gaps nothing else can. Sluggish top end.',
+      speed:265, accel:1380, drag:5.2, r:6, stun:1.15, turn:1.35,
+      dashMul:2.2, dashCd:2300, dashMs:240 },
+    { id:'turtle', name:'Sea Turtle', cost:650,
+      blurb:'Shelled: reef barely slows you. Ponderous and wide.',
+      speed:255, accel:1050, drag:4.2, r:13, stun:0.35, turn:0.7,
+      dashMul:2.0, dashCd:2200, dashMs:300 },
+    { id:'dolphin', name:'Dolphin', cost:1300,
+      blurb:'Explosive burst, short cooldown. Carries momentum badly in tight spots.',
+      speed:305, accel:1750, drag:5.0, r:11, stun:1.0, turn:0.9,
+      dashMul:3.1, dashCd:1700, dashMs:320 },
+    { id:'swordfish', name:'Swordfish', cost:2200,
+      blurb:'Fastest thing in the water. Turns like a freight train.',
+      speed:395, accel:2000, drag:5.1, r:9, stun:1.35, turn:0.55,
+      dashMul:2.6, dashCd:3000, dashMs:260 }
+  ];
+  function charById(id){ return CHARACTERS.find(c=>c.id===id) || CHARACTERS[0]; }
+
+  function applyCharacter(id){
+    const c = charById(id);
+    SWIM_SPEED = c.speed; SWIM_ACCEL = c.accel; WATER_DRAG = c.drag;
+    SWIMMER_R = c.r; STUN_RESIST = c.stun; TURN_EASE = c.turn;
+    DASH_MULT = c.dashMul; DASH_COOLDOWN = c.dashCd; DASH_DURATION = c.dashMs;
+  }
+  // so each creature genuinely swims differently rather than just looking different.
+  let SWIM_SPEED = 300;         // px/sec — top sustainable speed
+  let SWIM_ACCEL = 1500;        // px/sec² — how hard you can pull against the water
+  let WATER_DRAG = 5.2;         // per sec — resistance that gives you glide and inertia
+  const SHARK_BASE_SPEED = 120; // px/sec — a purposeful stalk, still well under your cruise
+  const SHARK_MAX_SPEED = 210;  // px/sec — pressures you late without ever outrunning a sprint
+  const SHARK_TURN = 0.04;      // LOWER = turns faster (it's the base of a per-frame decay)
+  const SNOUT_GAP = 6;          // px: snout buries into your tail to bite, but never passes you
+
+  // --- Anti-glitch / competitive systems -----------------------------------
+  // A shark that is permanently slower than you can NEVER catch a careful player,
+  // which makes the multiplier unbounded and the game a money printer. The fix is
+  // not a permanent speed buff (that's what felt unfair), but a telegraphed LUNGE:
+  // a short burst that outruns your cruise but not your dash. It's beatable — until
+  // lunges start arriving faster than your dash recharges, which caps survival.
+  const LUNGE_SPEED = 400;      // px/sec — beats your 288 cruise, loses to your 692 dash
+  const TELL_MS = 620;          // telegraph window — you always get a warning
+  const LUNGE_MS = 820;         // the committed strike
+  const SPENT_MS = 1300;        // it slows right down afterwards: your counterattack window
+  const LUNGE_TURN = 0.5;       // very sluggish mid-lunge — it commits to a line, so sidestep it
+
+  // --- Provably fair surge point (the lesson from Aviator) ---------------------
+  // The round's doom is drawn BEFORE you swim, from a hash of seeds committed in
+  // advance. It cannot react to your play, so no strategy — however skilful — can
+  // beat the house edge. This is what makes the game mathematically sound, and it
+  // let us delete the artificial 2.5s cash-out lock: you can bank any time again.
+  const HOUSE_EDGE = 0.04;
+  let serverSeed = '', serverSeedHash = '', clientSeed = '', nonce = 0;
+  let surgePoint = 0;      // multiplier at which the shark goes unstoppable
+  let roundHash = '';
+  let crashed = false;     // surge reached: cash-out is closed, outcome decided
+  let frenzyT = 0;
+  let history = [];
+
+  // Pure-JS SHA-256. crypto.subtle only exists in SECURE contexts — inside an in-app
+  // browser or sandboxed frame it is undefined, which previously threw during startup and
+  // left the game unable to begin a round. This keeps provable fairness working anywhere.
+  function sha256Sync(ascii){
+    function rr(v,a){ return (v>>>a)|(v<<(32-a)); }
+    const maxWord = Math.pow(2,32);
+    let result = '', words = [], i, j;
+    const asciiBitLength = ascii.length*8;
+    let hash = sha256Sync.h, k = sha256Sync.k;
+    if(!hash){
+      hash = sha256Sync.h = []; k = sha256Sync.k = [];
+      let primeCounter = 0; const isComposite = {};
+      for(let candidate = 2; primeCounter < 64; candidate++){
+        if(!isComposite[candidate]){
+          for(i = 0; i < 313; i += candidate) isComposite[i] = candidate;
+          hash[primeCounter] = (Math.pow(candidate, .5)*maxWord)|0;
+          k[primeCounter++] = (Math.pow(candidate, 1/3)*maxWord)|0;
+        }
+      }
+      sha256Sync.h = hash.slice(0,8);
+    }
+    hash = sha256Sync.h.slice(0,8);
+    ascii += '\x80';
+    while(ascii.length % 64 - 56) ascii += '\x00';
+    for(i = 0; i < ascii.length; i++){
+      j = ascii.charCodeAt(i);
+      if(j >> 8) return null;
+      words[i>>2] |= j << ((3-i)%4)*8;
+    }
+    words[words.length] = (asciiBitLength/maxWord)|0;
+    words[words.length] = asciiBitLength;
+    for(j = 0; j < words.length;){
+      const w = words.slice(j, j += 16);
+      const oldHash = hash;
+      hash = hash.slice(0,8);
+      for(i = 0; i < 64; i++){
+        const w15 = w[i-15], w2 = w[i-2];
+        const a = hash[0], e = hash[4];
+        const temp1 = hash[7]
+          + (rr(e,6) ^ rr(e,11) ^ rr(e,25))
+          + ((e & hash[5]) ^ (~e & hash[6]))
+          + k[i]
+          + (w[i] = (i<16) ? w[i] : (
+              w[i-16] + (rr(w15,7) ^ rr(w15,18) ^ (w15>>>3))
+              + w[i-7] + (rr(w2,17) ^ rr(w2,19) ^ (w2>>>10))
+            )|0);
+        const temp2 = (rr(a,2) ^ rr(a,13) ^ rr(a,22))
+          + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+        hash = [(temp1+temp2)|0].concat(hash);
+        hash[4] = (hash[4] + temp1)|0;
+      }
+      for(i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i])|0;
+    }
+    for(i = 0; i < 8; i++)
+      for(j = 3; j+1; j--){
+        const b = (hash[i] >> (j*8)) & 255;
+        result += ((b < 16) ? 0 : '') + b.toString(16);
+      }
+    return result;
+  }
+
+  function randHex(bytes){
+    try {
+      if(typeof crypto !== 'undefined' && crypto.getRandomValues){
+        const a = new Uint8Array(bytes); crypto.getRandomValues(a);
+        return [...a].map(b=>b.toString(16).padStart(2,'0')).join('');
+      }
+    } catch(_){}
+    let out = '';
+    for(let i=0;i<bytes;i++) out += Math.floor(Math.random()*256).toString(16).padStart(2,'0');
+    return out;
+  }
+  async function sha256hex(str){
+    try {
+      if(typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined'){
+        const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+        return [...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('');
+      }
+    } catch(_){}
+    return sha256Sync(str);   // identical output, verified against reference vectors
+  }
+  // P(surge >= m) = (1 - edge) / m  — the standard crash curve.
+  // EV of ANY target is therefore exactly (1 - edge). Verified by simulation.
+  function surgeFromHash(hash){
+    const u = parseInt(hash.slice(0,13), 16) / Math.pow(2,52); // first 52 bits -> [0,1)
+    return Math.max(1, Math.floor(((1-HOUSE_EDGE)/(1-u))*100)/100);
+  }
+  const RAKE = 0;               // edge now lives in the surge distribution, not a rake
+  const ARM_MS = 0;             // no lock: the surge curve makes instant-banking safe to allow
+  let lungePhase = 'stalk';     // stalk -> tell -> lunge -> spent
+  let lungeT = 0;
+  let nextLungeIn = 0;
+  let armTimer = 0;
+  // Hitboxes are matched to the drawn sprites: the shark's body is a capsule running
+  // snout-to-tail along its heading, the clownfish is a circle. Only real overlap counts.
+  // --- Contact geometry ---------------------------------------------------
+  // sharkGirth() below is the SINGLE SOURCE OF TRUTH: drawShark builds the body from
+  // it, and contact is tested against it. A shark is tapered, so a uniform capsule was
+  // fatter than the snout and tail — meaning contact could fire beside a thin part of
+  // the body with nothing visibly touching. The profile fixes that.
+  const SHARK_SCALE = 0.85;
+  const SHARK_NOSE_L = 40, SHARK_TAILBASE_L = -30;   // local x of snout tip / tail base
+  const SHARK_SNOUT = SHARK_NOSE_L * SHARK_SCALE;    // 34px: the actual snout tip
+  const SHARK_TAIL  = -SHARK_TAILBASE_L * SHARK_SCALE; // 25.5px: tail base, not the fin
+  // half-height of the body at local x. Peaks at 17 just behind the head, tapers both ways.
+  function sharkGirth(px){
+    if(px > 5) return 17 * Math.sqrt(Math.max(0,(SHARK_NOSE_L-px)/35));
+    return 3.5 + 13.5 * Math.max(0,(px-SHARK_TAILBASE_L)/35);
+  }
+  // The collision profile sits strictly INSIDE the drawn one. The 3.5 margin covers the
+  // body's undulation (max 2.5) plus slack, so the hitbox can never poke out of the
+  // silhouette — including at the snout tip and tail, where the body tapers to nothing.
+  function sharkGirthHit(px){ return Math.max(0, sharkGirth(px) - 3.5); }
+  let SWIMMER_R = 10;           // px hitbox radius — set per character, always inside its sprite
+  const RECOIL_MS = 1100;       // shark backs off after a bite so hits can't cascade
+  const INVULN_MS = 1600;       // must outlast the recoil
+  let recoilTimer = 0;
+  let biteFlash = 0;            // ms of impact flash so a bite is unmistakable
+  let showHitbox = false;       // press H to see exactly what counts as contact
+  let sharkSpeed = SHARK_BASE_SPEED;
+  let sharkHx = 1, sharkHy = 0; // shark heading — it has real momentum, it can't pivot instantly
+
+  // distance from P to segment A-B, plus where along it the closest point falls (0..1)
+  function segInfo(px,py, ax,ay, bx,by){
+    const vx=bx-ax, vy=by-ay, wx=px-ax, wy=py-ay;
+    const len2 = vx*vx+vy*vy;
+    let t = len2 ? (wx*vx+wy*vy)/len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return { d: Math.hypot(px-(ax+t*vx), py-(ay+t*vy)), t };
+  }
+
+  // shortest distance from point P to the line segment A-B
+  function segDist(px,py, ax,ay, bx,by){
+    const vx=bx-ax, vy=by-ay;
+    const wx=px-ax, wy=py-ay;
+    const len2 = vx*vx+vy*vy;
+    let t = len2 ? (wx*vx+wy*vy)/len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px-(ax+t*vx), py-(ay+t*vy));
+  }
+  let mult = 1.0;
+  let obstacles = [];
+  let particles = [];
+  let lastTime = 0;
+  let spawnTimer = 0;
+  let invuln = 0;
+  let shakeT = 0;
+  let bg1=0;
+  let elapsed = 0;         // ms accumulator, drives stroke/tail animation
+  let dashTimer = 0;       // ms remaining on an active dash burst
+  let dashCooldown = 0;    // ms remaining before dash can be used again
+  let stunTimer = 0;       // ms of reduced speed after clipping an obstacle
+  let DASH_DURATION = 260, DASH_COOLDOWN = 2600, DASH_MULT = 2.4;
+  let STUN_RESIST = 1;          // <1 shrugs off reef damage, >1 suffers more
+  let TURN_EASE = 1;            // steering responsiveness multiplier
+
+  const balanceVal = document.getElementById('balanceVal');
+  const multVal = document.getElementById('multVal');
+  const tensionFill = document.getElementById('tensionFill');
+  const tensionTag = document.getElementById('tensionTag');
+  const livesEls = document.querySelectorAll('.life');
+  const mainBtn = document.getElementById('mainBtn');
+  const stakeInput = document.getElementById('stakeInput');
+  const startOverlay = document.getElementById('startOverlay');
+  const endOverlay = document.getElementById('endOverlay');
+  const beginBtn = document.getElementById('beginBtn');
+  const againBtn = document.getElementById('againBtn');
+  const hintText = document.getElementById('hintText');
+  const dashBtn = document.getElementById('dashBtn');
+  const autoChk = document.getElementById('autoChk');
+  const autoInput = document.getElementById('autoInput');
+  const historyEl = document.getElementById('history');
+  const fairOverlay = document.getElementById('fairOverlay');
+  const fairCommit = document.getElementById('fairCommit');
+  const fairNonce = document.getElementById('fairNonce');
+  const fairHash = document.getElementById('fairHash');
+  const fairCrash = document.getElementById('fairCrash');
+  const fairSeed = document.getElementById('fairSeed');
+  const fairReveal = document.getElementById('fairReveal');
+  const clientSeedInput = document.getElementById('clientSeedInput');
+  let autoTarget = 2.00;
+
+  function fmt(n){ return Math.round(n).toLocaleString(); }
+
+  // Light haptic feedback. Android/Chrome supports this; iOS Safari does NOT expose
+  // the Vibration API, so on iPhone this silently no-ops rather than throwing.
+  function haptic(ms){
+    try { if(navigator.vibrate) navigator.vibrate(ms); } catch(_){}
+  }
+  function updateBalanceUI(){ balanceVal.textContent = fmt(balance); }
+  updateBalanceUI();
+
+  document.getElementById('stakeMinus').onclick = ()=>{ if(running) return; stake = Math.max(10, stake-10); stakeInput.value = stake; };
+  document.getElementById('stakePlus').onclick = ()=>{ if(running) return; stake = Math.min(balance, stake+10); stakeInput.value = stake; };
+  stakeInput.addEventListener('change', ()=>{
+    let v = parseInt(stakeInput.value.replace(/[^0-9]/g,''))||10;
+    v = Math.max(10, Math.min(balance, v));
+    stake = v; stakeInput.value = v;
+  });
+
+  // --- provably fair setup: commit to a server seed before any round is played ---
+  async function initFair(){
+    try {
+    serverSeed = randHex(32);
+    serverSeedHash = await sha256hex(serverSeed);
+    clientSeed = randHex(8);
+    nonce = 0;
+    fairCommit.textContent = serverSeedHash;
+    clientSeedInput.value = clientSeed;
+    fairNonce.textContent = '0';
+    fairReveal.classList.add('hidden');
+    } catch(err){
+      // Last resort: never leave the player unable to start a round.
+      serverSeed = String(Date.now())+Math.random();
+      serverSeedHash = sha256Sync(serverSeed) || 'unavailable';
+      clientSeed = clientSeed || String(Math.random()).slice(2);
+      if(fairCommit) fairCommit.textContent = serverSeedHash;
+    }
+  }
+  initFair();
+
+  clientSeedInput.addEventListener('change', ()=>{
+    // your own seed keeps the house honest: it can't know the outcome in advance either
+    clientSeed = clientSeedInput.value.trim() || randHex(8);
+    clientSeedInput.value = clientSeed;
+  });
+  document.getElementById('fairBtn').onclick = ()=> fairOverlay.classList.remove('hidden');
+  document.getElementById('fairClose').onclick = ()=> fairOverlay.classList.add('hidden');
+  document.getElementById('revealBtn').onclick = async ()=>{
+    if(running) return;
+    fairSeed.textContent = serverSeed;
+    fairReveal.classList.remove('hidden');
+    // rotating after a reveal is what keeps future rounds unpredictable
+    setTimeout(async ()=>{ await initFair(); }, 4000);
+  };
+
+  autoChk.addEventListener('change', ()=>{ autoInput.disabled = !autoChk.checked; syncPresets(); });
+  autoInput.addEventListener('change', ()=>{
+    let v = parseFloat(autoInput.value.replace(/[^0-9.]/g,''))||2;
+    v = Math.max(1.01, Math.min(1000, v));
+    autoTarget = v; autoInput.value = v.toFixed(2); syncPresets();
+  });
+  // tap-to-set presets: typing "2.00" on a phone keypad mid-session is needless friction
+  function syncPresets(){
+    document.querySelectorAll('.preset').forEach(b=>{
+      b.classList.toggle('on', autoChk.checked && Math.abs(parseFloat(b.dataset.v)-autoTarget) < 0.005);
+    });
+  }
+  document.querySelectorAll('.preset').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      autoTarget = parseFloat(b.dataset.v);
+      autoInput.value = autoTarget.toFixed(2);
+      autoChk.checked = true; autoInput.disabled = false;
+      syncPresets(); haptic(8);
+    });
+  });
+  syncPresets();
+
+  function chipClass(m){
+    return m < 2 ? 'low' : m < 10 ? 'mid' : m < 50 ? 'high' : 'huge';
+  }
+  function pushHistory(m){
+    history.unshift(m);
+    if(history.length > 14) history.pop();
+    historyEl.querySelectorAll('.chip').forEach(c=>c.remove());
+    history.forEach(v=>{
+      const c = document.createElement('span');
+      c.className = 'chip '+chipClass(v);
+      c.textContent = v.toFixed(2)+'×';
+      historyEl.appendChild(c);
+    });
+  }
+
+  // --- character roster UI ---------------------------------------------------
+  function updateScoreUI(){
+    const bv = document.getElementById('bestVal');
+    const pv = document.getElementById('ptsVal');
+    if(bv) bv.textContent = save.best ? save.best.toFixed(2)+'×' : '—';
+    if(pv) pv.textContent = fmt(save.points);
+  }
+
+  // A tiny preview canvas per creature, using the very same draw functions the game uses,
+  // so what you pick is exactly what you get.
+  function renderPreview(cv, id){
+    const g = cv.getContext('2d');
+    const dpr = Math.min(devicePixelRatio||1, 2);
+    cv.width = 58*dpr; cv.height = 46*dpr;
+    g.setTransform(dpr,0,0,dpr,0,0);
+    const prevCtx = ctx, prevPick = save.picked, prevVX = velX, prevVY = velY;
+    ctx = g; save.picked = id; velX = 60; velY = 0;   // gentle motion so fins animate
+    g.clearRect(0,0,58,46);
+    g.save(); g.translate(29,23); g.scale(0.82,0.82);
+    drawPlayer(0,0,false,0);
+    g.restore();
+    ctx = prevCtx; save.picked = prevPick; velX = prevVX; velY = prevVY;
+  }
+
+  function statBar(v, max){
+    let h = '<div class="statBar">';
+    for(let i=0;i<5;i++) h += '<i class="'+(i < Math.round(v/max*5) ? 'on' : '')+'"></i>';
+    return h + '</div>';
+  }
+
+  function buildCharList(){
+    const list = document.getElementById('charList');
+    list.innerHTML = '';
+    CHARACTERS.forEach(c=>{
+      const unlocked = save.unlocked.includes(c.id) || c.cost <= save.points;
+      const row = document.createElement('button');
+      row.className = 'charRow' + (save.picked===c.id ? ' sel' : '') + (unlocked ? '' : ' locked');
+      const cv = document.createElement('canvas');
+      row.appendChild(cv);
+      const info = document.createElement('div');
+      info.className = 'charInfo';
+      info.innerHTML = '<div class="charName">'+c.name+'</div>'+
+        '<div class="charBlurb">'+c.blurb+'</div>'+ statBar(c.speed, 400);
+      row.appendChild(info);
+      const tag = document.createElement('div');
+      tag.className = 'charCost';
+      tag.textContent = unlocked ? (save.picked===c.id ? '✓' : '') : fmt(c.cost)+' pts';
+      row.appendChild(tag);
+      row.onclick = ()=>{
+        if(!unlocked){ haptic(30); return; }
+        save.picked = c.id; writeSave(); applyCharacter(c.id);
+        buildCharList(); haptic(10);
+      };
+      list.appendChild(row);
+      renderPreview(cv, c.id);
+    });
+  }
+
+  document.getElementById('charBtn').onclick = ()=>{
+    buildCharList();
+    document.getElementById('charOverlay').classList.remove('hidden');
+  };
+  document.getElementById('charClose').onclick = ()=>{
+    document.getElementById('charOverlay').classList.add('hidden');
+  };
+  updateScoreUI();
+
+  function computeBounds(){
+    const w = stage.clientWidth, h = stage.clientHeight;
+    bounds = { xMin: w*0.06, xMax: w*0.82, yMin: h*0.08, yMax: h*0.92 };
+  }
+  computeBounds();
+  boundsReady = true;
+  targetX = bounds.xMin + (bounds.xMax-bounds.xMin)*0.18;
+  targetY = (bounds.yMin+bounds.yMax)/2;
+  swimX = targetX; swimY = targetY;
+  sharkX = swimX - 260; sharkY = targetY;
+
+  function resetRound(){
+    lives = 1;
+    computeBounds();
+    targetX = bounds.xMin + (bounds.xMax-bounds.xMin)*0.18;
+    targetY = (bounds.yMin+bounds.yMax)/2;
+    swimX = targetX; swimY = targetY;
+    sharkX = swimX - 260; sharkY = targetY;
+    sharkSpeed = SHARK_BASE_SPEED;
+    sharkHx = 1; sharkHy = 0;
+    distance = 0;
+    mult = 1.0;
+    obstacles = [];
+    particles = [];
+    invuln = 1000;
+    recoilTimer = 0;
+    velX = 0; velY = 0;
+    joyEnd();
+    zoneHintT = 2600;      // briefly show which half steers and which half dashes
+    crashed = false;
+    frenzyT = 0;
+    lungePhase = 'stalk';
+    lungeT = 0;
+    nextLungeIn = 1400 + Math.random()*1800; // an early strike is possible — no free window
+    armTimer = ARM_MS;
+    stunTimer = 0; stunSeverity = 0.45; stunLength = 1;
+    hazardMsg = ''; hazardMsgT = 0;
+    dashTimer = 0;
+    dashCooldown = 0;
+    biteFlash = 0;
+    livesEls.forEach(el=>el.classList.remove('lost'));
+    multVal.textContent = '1.00×';
+    tensionFill.style.width = '78%';
+  }
+
+  async function startGame(){
+    if(running) return;
+    applyCharacter(save.picked);   // physics for the chosen creature
+    if(stake < 10 || stake > balance){ return; }
+    if(!serverSeedHash) await initFair(); // never run a round without a committed seed
+    // The surge point is fixed HERE, before a single stroke is swum. It is derived
+    // only from the committed seeds and the round number — never from your play.
+    nonce++;
+    try {
+      roundHash = await sha256hex(serverSeed+':'+clientSeed+':'+nonce);
+    } catch(_){ roundHash = null; }
+    if(!roundHash) roundHash = sha256Sync(serverSeed+':'+clientSeed+':'+nonce) || randHex(32);
+    surgePoint = surgeFromHash(roundHash);
+    fairNonce.textContent = nonce;
+
+    balance -= stake;
+    updateBalanceUI();
+    resetRound();
+    running = true;
+    startOverlay.classList.add('hidden');
+    endOverlay.classList.add('hidden');
+    mainBtn.textContent = 'Cash Out';
+    mainBtn.classList.add('cashout');
+    mainBtn.disabled = false;
+    stakeInput.disabled = true;
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function endGame(won, payout){
+    running = false;
+    armTimer = 0;
+    // publish this round's proof so it can be checked against the committed hash
+    fairHash.textContent = roundHash;
+    fairCrash.textContent = surgePoint.toFixed(2)+'×';
+    pushHistory(surgePoint);
+    mainBtn.classList.remove('cashout');
+    mainBtn.disabled = false;   // dying inside the lock window must not strand the button
+    mainBtn.textContent = 'Dive In';
+    stakeInput.disabled = false;
+    if(won){ balance += payout; }
+    updateBalanceUI();
+
+    // --- scoring & progression ---
+    // Points come from how deep you got, so surviving is always worth something even on
+    // a loss — otherwise a bad surge would feel like pure punishment with nothing earned.
+    const earned = Math.max(1, Math.floor(mult * (won ? 12 : 4)));
+    save.points += earned;
+    save.runs++;
+    save.bank = balance;
+    const newBest = mult > save.best;
+    if(newBest) save.best = mult;
+    if(won && payout > save.bestPay) save.bestPay = payout;
+    // any character whose cost you can now afford becomes available
+    CHARACTERS.forEach(c=>{
+      if(c.cost <= save.points && !save.unlocked.includes(c.id)) save.unlocked.push(c.id);
+    });
+    writeSave();
+    updateScoreUI();
+
+    document.getElementById('endTitle').textContent = won ? 'CASHED OUT' : (crashed ? 'SURGE!' : 'CAUGHT!');
+    document.getElementById('endTitle').className = won ? 'win' : 'lose';
+    document.getElementById('endAmount').textContent = won ? ('+'+fmt(payout)) : ('−'+fmt(stake));
+    document.getElementById('endAmount').className = 'big ' + (won?'win':'lose');
+    document.getElementById('endMsg').textContent = won
+      ? ('Banked at '+mult.toFixed(2)+'×. The surge was set at '+surgePoint.toFixed(2)+'× — you got out in time.')
+      : (crashed
+          ? ('The surge hit at '+surgePoint.toFixed(2)+'×. It was drawn before you dived — check it under Provably fair.')
+          : ('Bitten at '+mult.toFixed(2)+'×. The surge was waiting at '+surgePoint.toFixed(2)+'× — your mistake cost you first.'));
+    endOverlay.classList.remove('hidden');
+    document.getElementById('endPoints').innerHTML =
+      '<b>+'+fmt(earned)+'</b> pts' + (newBest ? ' &nbsp;·&nbsp; <span class="rec">NEW RECORD '+mult.toFixed(2)+'×</span>' : '');
+    if(newBest) haptic([20,50,20,50,80]);
+    // clamp the stake to what's left, and offer a reset rather than soft-locking at 0
+    if(stake > balance){ stake = Math.max(10, balance); stakeInput.value = stake; }
+    if(balance < 10){
+      document.getElementById('endMsg').textContent = 'You\u2019re out of coins. Reset your bankroll to keep playing.';
+      againBtn.textContent = 'Reset bankroll';
+    } else {
+      againBtn.textContent = 'Swim again';
+    }
+  }
+
+  beginBtn.onclick = startGame;
+  againBtn.onclick = ()=>{
+    if(balance < 10){ balance = 1000; stake = 50; stakeInput.value = 50; save.bank = balance; writeSave(); updateBalanceUI(); }
+    endOverlay.classList.add('hidden');
+    startOverlay.classList.remove('hidden');
+  };
+
+  mainBtn.onclick = ()=>{
+    if(!running) { startGame(); return; }
+    cashOut();
+  };
+
+  function cashOut(){
+    if(!running || crashed) return; // once the surge fires, the round is already decided
+    const payout = Math.floor(stake * mult * (1-RAKE));
+    haptic([15,30,15]);
+    endGame(true, payout);
+  }
+
+  // --- Thumb steering: floating analog joystick -----------------------------
+  // Relative drag had a hard limit: to keep swimming right you had to keep MOVING your
+  // thumb right, so you ran out of reach and had to re-grab mid-chase. A joystick outputs
+  // a direction you can hold indefinitely — thumb stays in one comfortable arc. It's also
+  // analog: a gentle push threads gaps slowly, a full push sprints.
+  const JOY_R = 52;          // px from base to full deflection
+  const JOY_DEAD = 6;        // px of slack so resting your thumb doesn't drift you
+  const JOY_FOLLOW = 0.55;   // if you push past the ring, the base slides after your thumb
+  let joyActive = false, joyId = null;
+  let joyBaseX = 0, joyBaseY = 0, joyKnobX = 0, joyKnobY = 0;
+  let joyVecX = 0, joyVecY = 0;   // analog output, magnitude 0..1
+  let zoneHintT = 0;              // ms remaining on the steer/dash zone cue
+
+  function joyStart(px, py, id){
+    joyActive = true; joyId = id;
+    joyBaseX = joyKnobX = px; joyBaseY = joyKnobY = py;
+    joyVecX = joyVecY = 0;
+  }
+  function joyMove(px, py){
+    joyKnobX = px; joyKnobY = py;
+    let dx = px - joyBaseX, dy = py - joyBaseY;
+    let len = Math.hypot(dx, dy);
+    // Push beyond the ring and the base follows, so you can never "run out" of joystick —
+    // this is what removes the re-grab that made drag steering tiring.
+    if(len > JOY_R){
+      const over = len - JOY_R;
+      joyBaseX += (dx/len) * over * JOY_FOLLOW;
+      joyBaseY += (dy/len) * over * JOY_FOLLOW;
+      dx = px - joyBaseX; dy = py - joyBaseY; len = Math.hypot(dx, dy);
+    }
+    if(len <= JOY_DEAD){ joyVecX = joyVecY = 0; return; }
+    // rescale past the deadzone so control is smooth from the very first pixel of travel
+    const mag = Math.min(1, (len - JOY_DEAD) / (JOY_R - JOY_DEAD));
+    joyVecX = (dx/len) * mag;
+    joyVecY = (dy/len) * mag;
+  }
+  function joyEnd(){
+    joyActive = false; joyId = null;
+    joyVecX = joyVecY = 0;
+  }
+
+  window.addEventListener('keydown', (e)=>{
+    if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
+      keys[e.code] = true; e.preventDefault();
+    } else if(e.code==='Space'){
+      e.preventDefault(); if(running) cashOut(); else startGame();
+    } else if((e.code==='ShiftLeft'||e.code==='ShiftRight') && !e.repeat){
+      triggerDash();
+    } else if(e.code==='KeyH' && !e.repeat){
+      showHitbox = !showHitbox;
+    }
+  });
+  window.addEventListener('keyup', (e)=>{ keys[e.code] = false; });
+
+  // On iPhone a call, notification or app-switch backgrounds the page mid-round. Without
+  // this the round would resume mid-chase with the player's thumb off the glass, which
+  // could cost them their stake through no fault of their own. Pause instead.
+  let paused = false;
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.hidden && running){
+      paused = true;
+      joyEnd();                                // drop the stick, don't drift on resume
+      for(const k in keys) keys[k] = false;    // clear stuck keys
+    }
+  });
+  function resumeFromPause(){
+    if(!paused) return;
+    paused = false;
+    lastTime = performance.now();             // don't credit time spent away
+    requestAnimationFrame(loop);
+  }
+  stage.addEventListener('pointerdown', ()=>{ if(paused) resumeFromPause(); });
+
+  function triggerDash(){
+    if(!running || dashCooldown>0) return;
+    dashTimer = DASH_DURATION;
+    dashCooldown = DASH_COOLDOWN;
+    haptic(12);
+  }
+  dashBtn.addEventListener('pointerdown', (e)=>{ e.preventDefault(); triggerDash(); });
+
+  // Two-thumb layout: the LEFT side of the tank is the steering zone (joystick spawns
+  // under your thumb), the RIGHT side is a dash pad — tap anywhere there to burst, so
+  // your right thumb doesn't have to hunt for the button. Multi-touch: both work at once.
+  function stagePt(e){
+    const r = stage.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  stage.addEventListener('pointerdown', (e)=>{
+    if(!running || (e.target.closest && e.target.closest('button'))) return;
+    const p = stagePt(e);
+    const steerZone = p.x < stage.clientWidth * 0.55;
+    if(steerZone && !joyActive){
+      stage.setPointerCapture(e.pointerId);
+      joyStart(p.x, p.y, e.pointerId);
+    } else if(!steerZone){
+      triggerDash();          // right thumb: tap anywhere to dash
+    }
+  });
+  stage.addEventListener('pointermove', (e)=>{
+    if(joyActive && e.pointerId === joyId){ const p = stagePt(e); joyMove(p.x, p.y); }
+  });
+  stage.addEventListener('pointerup', (e)=>{ if(e.pointerId === joyId) joyEnd(); });
+  stage.addEventListener('pointercancel', (e)=>{ if(e.pointerId === joyId) joyEnd(); });
+  // stop Safari treating an in-game swipe as a page gesture
+  stage.addEventListener('touchmove', (e)=>{ e.preventDefault(); }, {passive:false});
+
+  function spawnObstacle(){
+    const y = bounds.yMin + Math.random()*(bounds.yMax-bounds.yMin);
+    const roll = Math.random();
+    const type = roll<0.3 ? 'rock' : roll<0.55 ? 'jelly' : roll<0.8 ? 'urchin' : 'eel';
+    const r = type==='rock'?22 : type==='jelly'?16 : type==='urchin'?13 : 17;
+    obstacles.push({ y, baseY:y, x: stage.clientWidth + 40, type, r, passed:false, phase:Math.random()*Math.PI*2 });
+  }
+
+  // The shark actually reached you and took a bite.
+  function hitReaction(){
+    lives--;
+    invuln = INVULN_MS;
+    recoilTimer = RECOIL_MS;
+    biteFlash = 220;
+    haptic([40,60,90]);   // sharp triple buzz: unmistakable even without sound
+    shakeT = 16;
+    livesEls.forEach((el,i)=>{
+      el.classList.toggle('lost', i >= lives);
+    });
+    if(lives<=0){
+      endGame(false, 0);
+      return;
+    }
+    // With one life this is unreachable, but it keeps the bite logic correct if the life
+    // count is ever raised again: shove the shark clear and turn it around so it can't
+    // re-enter bite range before you're vulnerable. Always placed BEHIND you — pushing it
+    // along its bite direction could strand it in front of you.
+    const bdy = sharkY - swimY;
+    const bd = Math.abs(bdy) || 1;
+    sharkX = swimX - 300;
+    sharkY = swimY + (bdy/bd) * Math.min(Math.abs(bdy), 60);
+    sharkHx = -1; sharkHy = 0; // pointing away, back the way it came
+  }
+
+  // Each hazard hurts you in its own way. Severity = fraction of your speed you keep.
+  const HAZARDS = {
+    rock:   { sev:0.30, ms:900,  bounce:220, label:'WINDED'   }, // solid impact, kills momentum
+    urchin: { sev:0.42, ms:1500, bounce:60,  label:'SPINED'    }, // spines embed, long limp
+    jelly:  { sev:0.55, ms:1900, bounce:30,  label:'STUNG'     }, // venom, longest burn
+    eel:    { sev:0.18, ms:700,  bounce:120, label:'SHOCKED'   }  // brief but near-total
+  };
+
+  // Clipped an obstacle: it slows you, and the shark closes while you struggle.
+  function obstacleStun(type, ox, oy){
+    const h = HAZARDS[type] || HAZARDS.rock;
+    // STUN_RESIST < 1 means less speed lost and a shorter limp
+    stunSeverity = Math.min(0.95, 1 - (1-h.sev)*STUN_RESIST);
+    stunLength = h.ms * STUN_RESIST;
+    stunTimer = stunLength;
+    shakeT = 10;
+    hazardMsg = h.label;
+    hazardMsgT = 900;
+    haptic(25);
+    // physical knock: you bounce off what you hit, losing the line you were swimming
+    const kx = swimX-ox, ky = swimY-oy;
+    const kl = Math.hypot(kx,ky) || 1;
+    velX = (kx/kl)*h.bounce; velY = (ky/kl)*h.bounce;
+    // debris cloud
+    for(let i=0;i<10;i++){
+      particles.push({ x:ox, y:oy, life:520, maxLife:520, r:1.5+Math.random()*2.5,
+        vx:(Math.random()-0.5)*3, vy:(Math.random()-0.5)*3, debris:true });
+    }
+  }
+
+  function drawPaused(){
+    const w = stage.clientWidth, h = stage.clientHeight;
+    draw(0);
+    ctx.save();
+    ctx.fillStyle = 'rgba(4,14,21,0.82)';
+    ctx.fillRect(0,0,w,h);
+    ctx.fillStyle = '#eaf6f6';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 22px "Space Grotesk", sans-serif';
+    ctx.fillText('PAUSED', w/2, h/2 - 8);
+    ctx.font = '13px "Space Grotesk", sans-serif';
+    ctx.fillStyle = 'rgba(234,246,246,0.65)';
+    ctx.fillText('Your run is safe — tap to dive back in', w/2, h/2 + 16);
+    ctx.restore();
+  }
+
+  function loop(t){
+    if(!running) return;
+    if(paused){ drawPaused(); return; }   // frozen: nothing advances, nothing can bite
+    const dt = Math.min(32, t-lastTime); lastTime = t;
+    const speed = 2.0 + Math.min(2.5, distance*0.00035); // ramps up
+    distance += speed * (dt/16.6);
+    // Exponential growth, like Aviator's curve — slow at first, compounds fast.
+    mult = Math.exp(distance/2000);
+    multVal.textContent = mult.toFixed(2)+'×';
+
+    // --- THE SURGE: the predetermined crash point ---
+    // Reached it? The outcome was decided before you started. Cash-out closes and the
+    // shark goes into an unstoppable frenzy. Skill can end your run EARLY (mistakes get
+    // you bitten first) but no amount of skill can carry you PAST this number.
+    if(!crashed && mult >= surgePoint){
+      crashed = true;
+      frenzyT = 700;
+      haptic([60,40,60,40,140]);
+      mainBtn.disabled = true;
+      mainBtn.textContent = 'SURGE!';
+    }
+    if(crashed){
+      frenzyT -= dt;
+      if(frenzyT <= 0){ endGame(false, 0); return; }
+    }
+
+    // auto cash-out — banks the instant your target is hit (the surge always wins ties)
+    if(!crashed && autoChk.checked && autoTarget > 1 && mult >= autoTarget){
+      cashOut();
+      return;
+    }
+
+    // shark gets a little faster over time, but never outruns a clean sprint
+    // --- lunge cycle: stalk -> tell -> lunge -> spent ---
+    // Lunges arrive faster the deeper you go. Once the interval drops under your dash
+    // cooldown (2.6s) you can no longer dash every strike, so survival is finite and the
+    // multiplier has a real ceiling. That's what kills the infinite-money loop.
+    const lungeInterval = Math.max(1800, 7000 - distance*0.5);
+    if(lungePhase === 'stalk'){
+      nextLungeIn -= dt;
+      if(nextLungeIn <= 0 && recoilTimer <= 0){ lungePhase = 'tell'; lungeT = TELL_MS; }
+    } else {
+      lungeT -= dt;
+      if(lungeT <= 0){
+        if(lungePhase === 'tell'){ lungePhase = 'lunge'; lungeT = LUNGE_MS; }
+        else if(lungePhase === 'lunge'){ lungePhase = 'spent'; lungeT = SPENT_MS; }
+        else { lungePhase = 'stalk'; nextLungeIn = lungeInterval * (0.85 + Math.random()*0.3); }
+      }
+    }
+
+    const cruiseSpd = Math.min(SHARK_MAX_SPEED, SHARK_BASE_SPEED + distance*0.006);
+    sharkSpeed = crashed          ? 1400          // frenzy overrides everything
+               : lungePhase === 'tell'  ? cruiseSpd*0.6
+               : lungePhase === 'lunge' ? LUNGE_SPEED
+               : lungePhase === 'spent' ? cruiseSpd*0.45
+               : cruiseSpd;
+
+    if(invuln>0) invuln -= dt;
+    if(recoilTimer>0) recoilTimer -= dt;
+    if(biteFlash>0) biteFlash -= dt;
+    if(hazardMsgT>0) hazardMsgT -= dt;
+    if(zoneHintT>0) zoneHintT -= dt;
+    elapsed += dt;
+
+    if(dashTimer>0) dashTimer -= dt;
+    if(dashCooldown>0){
+      dashCooldown -= dt;
+      dashBtn.classList.add('cooling');
+      dashBtn.textContent = Math.ceil(dashCooldown/1000)+'s';
+    } else {
+      dashBtn.classList.remove('cooling');
+      dashBtn.textContent = 'DASH';
+    }
+    const dashActive = dashTimer > 0;
+    if(stunTimer>0) stunTimer -= dt;
+    // Each hazard cripples you differently, and the effect eases back in as it wears off.
+    const stunFactor = stunTimer > 0 ? stunSeverity + (1-stunSeverity)*(1 - stunTimer/stunLength) : 1;
+
+    // --- swimming physics: you accelerate against water drag, you don't teleport ---
+    // Water has mass. You build speed, you carry momentum through turns, and you cannot
+    // stop dead — which is what makes a mistimed dodge genuinely cost you.
+    let dx=0, dy=0;
+    if(joyActive){
+      // Analog: partial deflection = partial thrust. Nudging through a gap is now possible,
+      // which a position-target drag could never express.
+      dx = joyVecX; dy = joyVecY;
+      // dashing with the stick centred bursts along your current heading, not nowhere
+      if(dashActive && Math.hypot(dx,dy) < 0.05){
+        const v = Math.hypot(velX, velY);
+        if(v > 8){ dx = velX/v; dy = velY/v; } else { dx = 1; }
+      }
+    } else {
+      if(keys['ArrowUp']||keys['KeyW']) dy -= 1;
+      if(keys['ArrowDown']||keys['KeyS']) dy += 1;
+      if(keys['ArrowLeft']||keys['KeyA']) dx -= 1;
+      if(keys['ArrowRight']||keys['KeyD']) dx += 1;
+      const l = Math.hypot(dx,dy);
+      if(l){ dx/=l; dy/=l; } else if(dashActive){ dx = 1; }
+    }
+
+    const accel = (dashActive ? SWIM_ACCEL*DASH_MULT : SWIM_ACCEL) * stunFactor;
+    // TURN_EASE damps only the thrust perpendicular to current motion. Straight-line
+    // speed is untouched, so 'turns badly' never means 'is slow'.
+    let ax = dx*accel, ay = dy*accel;
+    const vlen = Math.hypot(velX, velY);
+    if(TURN_EASE !== 1 && vlen > 30){
+      const ux = velX/vlen, uy = velY/vlen;
+      const along = ax*ux + ay*uy;              // component with the current heading
+      const perpX = ax - along*ux, perpY = ay - along*uy;
+      ax = along*ux + perpX*TURN_EASE;
+      ay = along*uy + perpY*TURN_EASE;
+    }
+    velX += ax * (dt/1000);
+    velY += ay * (dt/1000);
+
+    // quadratic-ish water drag: resistance climbs with speed, so there's a natural top speed
+    const dragK = Math.exp(-WATER_DRAG * (dt/1000));
+    velX *= dragK; velY *= dragK;
+
+    // hard cap so stun and dash read clearly
+    const capSpeed = (dashActive ? SWIM_SPEED*DASH_MULT : SWIM_SPEED) * stunFactor;
+    const sp = Math.hypot(velX, velY);
+    if(sp > capSpeed){ velX = velX/sp*capSpeed; velY = velY/sp*capSpeed; }
+
+    swimX += velX * (dt/1000);
+    swimY += velY * (dt/1000);
+
+    // walls bleed off momentum rather than stopping you dead
+    if(swimX < bounds.xMin){ swimX = bounds.xMin; velX *= -0.25; }
+    if(swimX > bounds.xMax){ swimX = bounds.xMax; velX *= -0.25; }
+    if(swimY < bounds.yMin){ swimY = bounds.yMin; velY *= -0.25; }
+    if(swimY > bounds.yMax){ swimY = bounds.yMax; velY *= -0.25; }
+
+    // --- the shark actually swims toward you; it can only catch you by reaching you ---
+    const sdx = swimX - sharkX, sdy = swimY - sharkY;
+    const sdist = Math.hypot(sdx, sdy) || 1;
+    // While recoiling it swims AWAY from you, so a bite can't immediately repeat.
+    const recoiling = recoilTimer > 0;
+    const wantX = recoiling ? -(sdx/sdist) : (sdx/sdist);
+    const wantY = recoiling ? -(sdy/sdist) : (sdy/sdist);
+    // it steers toward you, but with real momentum — sharp turns let you juke it.
+    // Mid-lunge it commits hard to its line, which is exactly how you beat a lunge.
+    const turnK = 1 - Math.pow(lungePhase==='lunge' ? LUNGE_TURN : SHARK_TURN, dt/1000);
+    sharkHx += (wantX - sharkHx) * turnK;
+    sharkHy += (wantY - sharkHy) * turnK;
+    const hl = Math.hypot(sharkHx, sharkHy) || 1;
+    sharkHx /= hl; sharkHy /= hl;
+    const step = (recoiling ? sharkSpeed*0.8 : sharkSpeed) * (dt/1000);
+    sharkX += sharkHx * step;
+    sharkY += sharkHy * step;
+
+    // --- the shark stalks from BEHIND and never slides under you ---
+    // Obstacles sweep in from the right, so "forward" is +X. Previously this capped the
+    // shark's CENTRE, but its snout reaches SHARK_SNOUT px further forward — so the head
+    // still drove straight through the fish (and, being drawn first, rendered underneath).
+    // Cap the SNOUT TIP instead: it stops at the torso's rear edge, close enough to bite
+    // when it lines up vertically, but never overlapping.
+    // (Position only — clamping the heading and renormalising would just undo itself.)
+    // During a surge the clamp is lifted: the outcome is already decided, so nothing saves you.
+    if(!crashed){
+      const reach = Math.max(0, sharkHx) * SHARK_SNOUT;
+      const maxSharkX = swimX - SNOUT_GAP - reach;
+      if(sharkX > maxSharkX) sharkX = maxSharkX;
+    }
+
+    // --- CONTACT: measured against the shark's actual tapered body ---
+    // The girth at the point of closest approach comes from the same profile the sprite
+    // is drawn from, so a bite can only register where there is real body to bite with.
+    const snoutX = sharkX + sharkHx*SHARK_SNOUT, snoutY = sharkY + sharkHy*SHARK_SNOUT;
+    const tailX  = sharkX - sharkHx*SHARK_TAIL,  tailY  = sharkY - sharkHy*SHARK_TAIL;
+    const hit = segInfo(swimX, swimY, tailX, tailY, snoutX, snoutY);
+    const localX = SHARK_TAILBASE_L + hit.t*(SHARK_NOSE_L - SHARK_TAILBASE_L);
+    const touching = hit.d < sharkGirthHit(localX)*SHARK_SCALE + SWIMMER_R;
+
+    if(invuln<=0 && !recoiling && touching){
+      hitReaction();
+      if(!running) return;
+    }
+
+    // tension bar reflects the true gap between the shark's body and you
+    const gapNorm = Math.max(0, Math.min(1, (hit.d - (sharkGirthHit(localX)*SHARK_SCALE+SWIMMER_R)) / 380));
+    tensionFill.style.width = Math.max(4, gapNorm*100)+'%';
+    tensionTag.textContent = crashed ? '⚠⚠ SURGE — IT HAS YOU'
+                           : lungePhase==='tell'  ? '⚠ LUNGE INCOMING — DASH!'
+                           : lungePhase==='lunge' ? '⚠ STRIKING'
+                           : lungePhase==='spent' ? 'it\u2019s winded — build your lead'
+                           : gapNorm < 0.22 ? 'shark on your heels!' : 'dodge clean to pull ahead';
+
+    // wake bubbles trailing the clownfish
+    if(Math.floor(elapsed/90) !== Math.floor((elapsed-dt)/90)){
+      particles.push({ x:swimX-14, y:swimY+6, life:420, maxLife:420, r:3+Math.random()*2 });
+    }
+    for(let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.life -= dt;
+      if(p.debris){
+        p.x += p.vx*(dt/16.6); p.y += p.vy*(dt/16.6);
+        p.vx *= 0.96; p.vy *= 0.96; p.vy -= 0.02*(dt/16.6); // silt drifts upward as it settles
+      } else {
+        p.x -= 1.4*(dt/16.6);
+      }
+      if(p.life<=0) particles.splice(i,1);
+    }
+
+    spawnTimer -= dt;
+    if(spawnTimer<=0){
+      spawnObstacle();
+      // Density climbs steadily — this, not shark speed, is what makes a long run hard.
+      spawnTimer = Math.max(230, 620 - distance*0.55);
+      // reefs come in clumps, forcing you to pick a line rather than drift
+      if(distance > 1200 && Math.random() < 0.3) spawnObstacle();
+    }
+
+    const w = stage.clientWidth, h = stage.clientHeight;
+    for(let i=obstacles.length-1;i>=0;i--){
+      const o = obstacles[i];
+      o.x -= (speed*2.6) * (dt/16.6);
+      if(o.type==='eel'){ o.y = o.baseY + Math.sin(elapsed*0.0035 + o.phase) * 38; }
+      if(!o.passed){
+        const dist = Math.hypot(o.x-swimX, o.y-swimY);
+        if(dist < o.r + SWIMMER_R){
+          // clipping an obstacle doesn't cost a life — it slows you, letting the shark close in
+          o.passed = true;
+          obstacleStun(o.type, o.x, o.y);
+        } else if(o.x < swimX - o.r - 24){
+          // clean dodge: outswimming the obstacle buys you real distance from the shark
+          o.passed = true;
+          sharkX -= 26;
+        }
+      }
+      if(o.x < -40) obstacles.splice(i,1);
+    }
+
+    draw(dt);
+    requestAnimationFrame(loop);
+  }
+
+  function draw(dt){
+    const w = stage.clientWidth, h = stage.clientHeight;
+    ctx.clearRect(0,0,w,h);
+
+    let shakeX=0, shakeY=0;
+    if(shakeT>0){ shakeT -= dt/16.6; shakeX=(Math.random()-0.5)*8; shakeY=(Math.random()-0.5)*8; }
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
+
+    // water column — brighter near the surface, light swallowed by depth
+    const grad = ctx.createLinearGradient(0,0,0,h);
+    grad.addColorStop(0,'#1a5570');
+    grad.addColorStop(0.35,'#0d3348');
+    grad.addColorStop(1,'#04101a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,w,h);
+
+    bg1 += dt*0.02;
+
+    // sunlight shafts angling down through the water, strongest at the surface
+    for(let i=0;i<6;i++){
+      const rx = ((i*170)+bg1*2)%(w+240)-120;
+      const g = ctx.createLinearGradient(rx,0,rx-90,h);
+      g.addColorStop(0,'rgba(150,225,235,0.10)');
+      g.addColorStop(0.6,'rgba(120,200,215,0.03)');
+      g.addColorStop(1,'rgba(120,200,215,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(rx,0); ctx.lineTo(rx+55,0); ctx.lineTo(rx-45,h); ctx.lineTo(rx-105,h);
+      ctx.closePath(); ctx.fill();
+    }
+
+    // caustics — the rippling net of refracted light on the surface layer
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for(let i=0;i<14;i++){
+      const cx = ((i*97) + bg1*1.4) % (w+120) - 60;
+      const cy = (h*0.06) + Math.sin(i*1.7 + elapsed*0.0009)*h*0.05;
+      const rr = 26 + Math.sin(i*2.3 + elapsed*0.0013)*10;
+      ctx.globalAlpha = 0.045 + Math.sin(i + elapsed*0.0016)*0.02;
+      ctx.strokeStyle = '#bff4ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rr, rr*0.32, 0.3, 0, Math.PI*2); ctx.stroke();
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
+    // suspended plankton drifting past — sells the sense of moving through real water
+    ctx.fillStyle = 'rgba(200,235,240,0.30)';
+    for(let i=0;i<34;i++){
+      const px = ((i*151) - bg1*3.2) % (w+60) - 30;
+      const py = ((i*97) % h) + Math.sin(elapsed*0.0011 + i)*7;
+      ctx.globalAlpha = 0.10 + (i%5)*0.035;
+      ctx.beginPath(); ctx.arc((px+w)%w, py, (i%3)*0.6+0.7, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // splash trail and impact debris
+    particles.forEach(p=>{
+      ctx.globalAlpha = Math.max(0, p.life/p.maxLife) * (p.debris?0.55:0.4);
+      ctx.fillStyle = p.debris ? '#9db8be' : '#eaf6f6';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI*2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+
+    // shark drawn at its actual position, at a fixed size that matches its hitbox —
+    // what you see is exactly what can bite you
+    const snX = sharkX + sharkHx*SHARK_SNOUT, snY = sharkY + sharkHy*SHARK_SNOUT;
+    const tlX = sharkX - sharkHx*SHARK_TAIL,  tlY = sharkY - sharkHy*SHARK_TAIL;
+    const dInfo = segInfo(swimX, swimY, tlX, tlY, snX, snY);
+    const dLocalX = SHARK_TAILBASE_L + dInfo.t*(SHARK_NOSE_L - SHARK_TAILBASE_L);
+    const dContact = sharkGirthHit(dLocalX)*SHARK_SCALE + SWIMMER_R;
+    const bDist = dInfo.d;
+    const proximity = Math.max(0, Math.min(1, 1 - (bDist-dContact)/380));
+
+    // TELL: it coils and a strike line points straight at you — you are always warned
+    if(lungePhase === 'tell'){
+      const t = 1 - lungeT/TELL_MS;
+      ctx.save();
+      ctx.globalAlpha = 0.25 + t*0.45;
+      ctx.strokeStyle = '#ff5a5f';
+      ctx.lineWidth = 1 + t*2;
+      ctx.setLineDash([9,7]);
+      ctx.beginPath(); ctx.moveTo(sharkX, sharkY); ctx.lineTo(swimX, swimY); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(sharkX, sharkY, 26 + t*16, 0, Math.PI*2); ctx.stroke();
+      ctx.restore();
+    }
+    // LUNGE: motion streaks trailing the committed strike
+    if(lungePhase === 'lunge'){
+      ctx.save();
+      ctx.strokeStyle = '#bff4ff'; ctx.lineWidth = 2;
+      for(let i=1;i<=3;i++){
+        ctx.globalAlpha = 0.30/i;
+        ctx.beginPath();
+        ctx.arc(sharkX - sharkHx*i*16, sharkY - sharkHy*i*16, 15, 0, Math.PI*2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    drawShark(sharkX, sharkY, lungePhase==='lunge' ? 1 : proximity, Math.atan2(sharkHy, sharkHx));
+
+    // obstacles
+    obstacles.forEach(o=>{
+      if(o.type==='rock') drawRock(o.x,o.y,o.r);
+      else if(o.type==='jelly') drawJelly(o.x,o.y,o.r);
+      else if(o.type==='urchin') drawUrchin(o.x,o.y,o.r);
+      else drawEel(o.x,o.y,o.r);
+    });
+
+    // clownfish — pitches into its real velocity, tail beats faster under effort
+    const swimAngle = Math.atan2(velY, velX*0.6);
+    drawPlayer(swimX, swimY, invuln>0 && Math.floor(invuln/80)%2===0, swimAngle);
+
+    // hazard callout — tells you exactly what just crippled you
+    if(hazardMsgT>0){
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, hazardMsgT/300);
+      ctx.fillStyle = '#ff5a5f';
+      ctx.font = 'bold 13px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(hazardMsg, swimX, swimY-26);
+      ctx.restore();
+    }
+
+    // Hitbox view (press H): draws the EXACT shapes used for contact, so you can
+    // confirm a life is only lost when they actually overlap.
+    if(showHitbox){
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = bDist < dContact ? '#ff5a5f' : '#3fe8d4';
+      // the tapered contact profile, sampled along the body — this is the real hitbox
+      ctx.beginPath();
+      for(let s=0;s<=20;s++){
+        const t = s/20;
+        const lx = SHARK_TAILBASE_L + t*(SHARK_NOSE_L-SHARK_TAILBASE_L);
+        const cx = tlX + (snX-tlX)*t, cy = tlY + (snY-tlY)*t;
+        const r = sharkGirthHit(lx)*SHARK_SCALE;
+        if(s===0) ctx.moveTo(cx+r,cy); 
+        ctx.arc(cx,cy,r,0,Math.PI*2);
+      }
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(swimX,swimY,SWIMMER_R,0,Math.PI*2); ctx.stroke();
+      ctx.fillStyle = '#eaf6f6';
+      ctx.font = '11px monospace';
+      ctx.fillText('gap: '+Math.max(0, bDist-dContact).toFixed(0)+'px', swimX+16, swimY-16);
+      ctx.restore();
+    }
+
+    // surge wash — the water goes red as the frenzy takes you
+    if(crashed){
+      ctx.save();
+      ctx.globalAlpha = 0.14 + (1-Math.max(0,frenzyT)/700)*0.32;
+      ctx.fillStyle = '#8a0f14';
+      ctx.fillRect(-20,-20,w+40,h+40);
+      ctx.restore();
+    }
+
+    // one-off cue at the start of a round showing which thumb does what
+    if(zoneHintT > 0 && !joyActive){
+      const a = Math.min(1, zoneHintT/700) * 0.5;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.setLineDash([5,7]);
+      ctx.strokeStyle = 'rgba(234,246,246,0.5)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(w*0.55, 0); ctx.lineTo(w*0.55, h); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 11px "Space Grotesk", sans-serif';
+      ctx.fillStyle = 'rgba(63,232,212,0.9)';
+      ctx.fillText('STEER', w*0.275, h*0.5);
+      ctx.fillStyle = 'rgba(242,193,78,0.9)';
+      ctx.fillText('TAP TO DASH', w*0.775, h*0.5);
+      ctx.restore();
+    }
+
+    // --- joystick: drawn where your thumb actually is ---
+    if(joyActive){
+      const mag = Math.hypot(joyVecX, joyVecY);
+      ctx.save();
+      // outer ring
+      ctx.strokeStyle = 'rgba(234,246,246,0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(joyBaseX, joyBaseY, JOY_R, 0, Math.PI*2); ctx.stroke();
+      // thrust arc — fills toward the direction you're pushing
+      if(mag > 0){
+        const a = Math.atan2(joyVecY, joyVecX);
+        ctx.strokeStyle = 'rgba(63,232,212,0.85)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(joyBaseX, joyBaseY, JOY_R, a-0.5*mag-0.12, a+0.5*mag+0.12);
+        ctx.stroke();
+      }
+      // knob, clamped to the ring
+      const kx = joyBaseX + joyVecX*JOY_R, ky = joyBaseY + joyVecY*JOY_R;
+      ctx.fillStyle = 'rgba(6,22,33,0.5)';
+      ctx.beginPath(); ctx.arc(kx, ky, 21, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = 'rgba(63,232,212,'+(0.35+mag*0.5)+')';
+      ctx.beginPath(); ctx.arc(kx, ky, 17, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = 'rgba(234,246,246,0.5)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(kx, ky, 17, 0, Math.PI*2); ctx.stroke();
+      // deadzone pip at the centre
+      ctx.fillStyle = 'rgba(234,246,246,0.25)';
+      ctx.beginPath(); ctx.arc(joyBaseX, joyBaseY, 3, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+
+    // bite flash — only ever shown on genuine contact
+    if(biteFlash>0){
+      ctx.globalAlpha = (biteFlash/220)*0.75;
+      ctx.fillStyle = '#ff5a5f';
+      ctx.beginPath(); ctx.arc(swimX, swimY, 26 + (1-biteFlash/220)*22, 0, Math.PI*2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+  }
+
+  // Dispatcher: every creature shares the same rig (pitch into velocity, beat rate rises
+  // with effort) so they feel like one game, but each silhouette is genuinely different.
+  function drawPlayer(x, y, flicker, angle){
+    const id = save.picked;
+    const fn = id==='turtle'    ? drawTurtle
+             : id==='swordfish' ? drawSwordfish
+             : id==='seahorse'  ? drawSeahorse
+             : id==='dolphin'   ? drawDolphin
+             : drawClownfish;
+    fn(x, y, flicker, angle);
+  }
+
+  // shared setup: returns the beat phase, having applied translate/rotate/alpha
+  function rigBegin(x,y,flicker,angle,pitch){
+    ctx.save();
+    if(flicker) ctx.globalAlpha = 0.4;
+    ctx.translate(x,y);
+    const speed = Math.hypot(velX, velY);
+    ctx.rotate(Math.max(-0.55, Math.min(0.55, (angle||0) * (pitch||0.4))));
+    const rate = 0.010 + (speed/Math.max(1,SWIM_SPEED))*0.020;
+    return { t: elapsed*rate, speed };
+  }
+
+  // --- SEA TURTLE: broad carapace, four rowing flippers. Hitbox r=13 sits inside an 18x15 shell.
+  function drawTurtle(x,y,flicker,angle){
+    const { t } = rigBegin(x,y,flicker,angle,0.3);
+    const row = Math.sin(t*0.8);
+    const SHELL='#3f6b4a', SHELL_D='#2c4d36', SKIN='#7a8f5c', PLATE='#4f8058';
+
+    // rear flippers
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.ellipse(-14, 9+row*2, 7,3.2, 0.6,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-14,-9-row*2, 7,3.2,-0.6,0,Math.PI*2); ctx.fill();
+    // front flippers — the big rowing paddles
+    ctx.save(); ctx.translate(6,8); ctx.rotate(row*0.5);
+    ctx.beginPath(); ctx.ellipse(0,4,12,4.2,0.45,0,Math.PI*2); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.translate(6,-8); ctx.rotate(-row*0.5);
+    ctx.beginPath(); ctx.ellipse(0,-4,12,4.2,-0.45,0,Math.PI*2); ctx.fill(); ctx.restore();
+
+    // head
+    ctx.fillStyle = SKIN;
+    ctx.beginPath(); ctx.ellipse(17,0,7,5.2,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#14100e';
+    ctx.beginPath(); ctx.arc(20,-2,1.5,0,Math.PI*2); ctx.fill();
+
+    // carapace
+    ctx.fillStyle = SHELL;
+    ctx.beginPath(); ctx.ellipse(0,0,18,15,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = SHELL_D;
+    ctx.beginPath(); ctx.ellipse(-2,2,16,13,0,0,Math.PI*2); ctx.fill();
+    // scutes
+    ctx.fillStyle = PLATE;
+    for(let i=0;i<5;i++){
+      const a = (i/5)*Math.PI*2;
+      ctx.beginPath(); ctx.ellipse(Math.cos(a)*8.5, Math.sin(a)*7, 4.2,3.4, a,0,Math.PI*2); ctx.fill();
+    }
+    ctx.beginPath(); ctx.ellipse(0,0,5,4.2,0,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle='rgba(20,30,20,0.35)'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.ellipse(0,0,18,15,0,0,Math.PI*2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // --- SWORDFISH: long bill, crescent tail, tall sail. Hitbox r=9 inside a 20x11 body.
+  function drawSwordfish(x,y,flicker,angle){
+    const { t } = rigBegin(x,y,flicker,angle,0.5);
+    const beat = Math.sin(t*1.3);
+    const BODY='#3d5a78', BODY_D='#2b4058', BELLY='#cfd9e2', FIN='#33506d';
+
+    // crescent caudal fin
+    ctx.save(); ctx.translate(-19,0); ctx.rotate(beat*0.35);
+    ctx.fillStyle=FIN;
+    ctx.beginPath();
+    ctx.moveTo(2,0);
+    ctx.quadraticCurveTo(-6,-6,-10,-15);
+    ctx.quadraticCurveTo(-3,-5,-2,0);
+    ctx.quadraticCurveTo(-3,5,-10,15);
+    ctx.quadraticCurveTo(-6,6,2,0);
+    ctx.fill(); ctx.restore();
+
+    // tall dorsal sail
+    ctx.fillStyle=FIN;
+    ctx.beginPath();
+    ctx.moveTo(6,-7); ctx.quadraticCurveTo(0,-22,-10,-17);
+    ctx.lineTo(-11,-5); ctx.closePath(); ctx.fill();
+    // pelvic
+    ctx.beginPath(); ctx.moveTo(0,6); ctx.lineTo(-6,15); ctx.lineTo(-8,5); ctx.closePath(); ctx.fill();
+
+    // body
+    ctx.fillStyle=BODY;
+    ctx.beginPath();
+    ctx.moveTo(20,0);
+    ctx.quadraticCurveTo(10,-11,-6,-9);
+    ctx.quadraticCurveTo(-16,-7,-20,0);
+    ctx.quadraticCurveTo(-16,7,-6,9);
+    ctx.quadraticCurveTo(10,11,20,0);
+    ctx.fill();
+    ctx.fillStyle=BELLY;
+    ctx.beginPath(); ctx.ellipse(-2,5,14,3.6,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=BODY_D;
+    ctx.beginPath(); ctx.ellipse(-2,-4,14,3,0,0,Math.PI*2); ctx.fill();
+
+    // the bill
+    ctx.strokeStyle=BODY_D; ctx.lineWidth=3.4; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(19,-0.5); ctx.lineTo(37,-1.5); ctx.stroke();
+    ctx.lineWidth=1.6; ctx.strokeStyle='#6b87a5';
+    ctx.beginPath(); ctx.moveTo(19,-0.5); ctx.lineTo(36,-1.4); ctx.stroke();
+
+    ctx.fillStyle='#0b0f14';
+    ctx.beginPath(); ctx.arc(14,-2.5,2.4,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,0.7)';
+    ctx.beginPath(); ctx.arc(14.8,-3.2,0.8,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // --- SEAHORSE: upright, curled tail, tiny. Hitbox r=6 inside a 9-wide body.
+  function drawSeahorse(x,y,flicker,angle){
+    const { t } = rigBegin(x,y,flicker,angle,0.25);
+    const flick = Math.sin(t*2.2);
+    const BODY='#e0a534', BODY_D='#b87d1c', FIN='rgba(255,225,160,0.65)';
+
+    // curled prehensile tail
+    ctx.strokeStyle=BODY_D; ctx.lineWidth=4; ctx.lineCap='round';
+    ctx.beginPath();
+    ctx.moveTo(-4,4);
+    ctx.quadraticCurveTo(-12,8+flick, -13,14+flick);
+    ctx.quadraticCurveTo(-13,19, -8,18);
+    ctx.stroke();
+
+    // dorsal fin fluttering
+    ctx.fillStyle=FIN;
+    ctx.save(); ctx.translate(-6,0); ctx.rotate(flick*0.25);
+    ctx.beginPath(); ctx.ellipse(0,0,4,7,0,0,Math.PI*2); ctx.fill(); ctx.restore();
+
+    // body: S-curve trunk
+    ctx.fillStyle=BODY;
+    ctx.beginPath();
+    ctx.moveTo(2,-9);
+    ctx.quadraticCurveTo(8,-6, 7,0);
+    ctx.quadraticCurveTo(6,6, -2,7);
+    ctx.quadraticCurveTo(-7,6, -5,-2);
+    ctx.quadraticCurveTo(-4,-8, 2,-9);
+    ctx.fill();
+    // ridged segments
+    ctx.strokeStyle=BODY_D; ctx.lineWidth=0.8;
+    for(let i=0;i<4;i++){
+      ctx.beginPath(); ctx.moveTo(-4+i*0.6,-5+i*3); ctx.lineTo(6-i*0.9,-4+i*3); ctx.stroke();
+    }
+    // head + snout
+    ctx.fillStyle=BODY;
+    ctx.beginPath(); ctx.ellipse(4,-11,5,4.2,-0.3,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle=BODY; ctx.lineWidth=2.6; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(7,-11); ctx.lineTo(14,-8); ctx.stroke();
+    // crown
+    ctx.fillStyle=BODY_D;
+    ctx.beginPath(); ctx.moveTo(1,-14); ctx.lineTo(3,-18); ctx.lineTo(5,-13); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#14100e';
+    ctx.beginPath(); ctx.arc(5.5,-11.5,1.5,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff';
+    ctx.beginPath(); ctx.arc(6,-12,0.5,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // --- DOLPHIN: sleek, powerful fluke. Hitbox r=11 inside a 22x12 body.
+  function drawDolphin(x,y,flicker,angle){
+    const { t } = rigBegin(x,y,flicker,angle,0.45);
+    // dolphins beat VERTICALLY (fluke up-down), unlike fish
+    const fluke = Math.sin(t*1.1);
+    const BODY='#5c7d92', BODY_D='#44606f', BELLY='#e8eef1';
+
+    // horizontal fluke
+    ctx.save(); ctx.translate(-20, fluke*3); ctx.rotate(fluke*0.4);
+    ctx.fillStyle=BODY_D;
+    ctx.beginPath();
+    ctx.moveTo(3,0);
+    ctx.quadraticCurveTo(-4,-3,-14,-7);
+    ctx.quadraticCurveTo(-6,0,-14,7);
+    ctx.quadraticCurveTo(-4,3,3,0);
+    ctx.fill(); ctx.restore();
+
+    // curved dorsal
+    ctx.fillStyle=BODY_D;
+    ctx.beginPath();
+    ctx.moveTo(4,-8); ctx.quadraticCurveTo(-2,-20,-11,-14);
+    ctx.lineTo(-9,-6); ctx.closePath(); ctx.fill();
+    // pectoral
+    ctx.beginPath();
+    ctx.moveTo(6,5); ctx.quadraticCurveTo(-2,16,-8,15);
+    ctx.quadraticCurveTo(-2,8,1,5); ctx.closePath(); ctx.fill();
+
+    // body
+    ctx.fillStyle=BODY;
+    ctx.beginPath();
+    ctx.moveTo(22,-1);
+    ctx.quadraticCurveTo(12,-12,-4,-10);
+    ctx.quadraticCurveTo(-16,-8,-21,0);
+    ctx.quadraticCurveTo(-16,8,-4,10);
+    ctx.quadraticCurveTo(12,12,22,1);
+    ctx.fill();
+    ctx.fillStyle=BELLY;
+    ctx.beginPath();
+    ctx.moveTo(18,3); ctx.quadraticCurveTo(4,11,-12,7);
+    ctx.quadraticCurveTo(2,7,18,2); ctx.fill();
+
+    // rostrum (beak) + melon
+    ctx.fillStyle=BODY;
+    ctx.beginPath(); ctx.ellipse(24,1,7,2.6,0.08,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle=BODY_D; ctx.lineWidth=0.9;
+    ctx.beginPath(); ctx.moveTo(28,2.2); ctx.quadraticCurveTo(22,3.4,17,3); ctx.stroke();
+    // blowhole
+    ctx.fillStyle=BODY_D;
+    ctx.beginPath(); ctx.ellipse(10,-8,1.6,1,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#0d1114';
+    ctx.beginPath(); ctx.arc(17,-2,2.1,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,0.6)';
+    ctx.beginPath(); ctx.arc(17.7,-2.7,0.7,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // Ocellaris clownfish. Body is laterally compressed (tall and narrow), so the drawn
+  // body half-height (11) now safely exceeds SWIMMER_R (10) — the hitbox finally sits
+  // strictly inside the sprite on BOTH axes, which the old human torso (7.5 tall) did not.
+  function drawClownfish(x,y,flicker,angle){
+    ctx.save();
+    if(flicker) ctx.globalAlpha = 0.4;
+    ctx.translate(x,y);
+    const speed = Math.hypot(velX, velY);
+    // pitches into the direction of travel
+    ctx.rotate(Math.max(-0.55, Math.min(0.55, (angle||0) * 0.4)));
+
+    // tail-beat frequency rises with effort — real fish beat faster to accelerate
+    const rate = 0.010 + (speed/SWIM_SPEED)*0.020;
+    const beat = Math.sin(elapsed*rate);
+    const wave = Math.sin(elapsed*rate - 0.9); // body wave trails the tail beat
+
+    const ORANGE = '#f4741e', ORANGE_D = '#d4560c', WHITE = '#fdf6ec', BLACK = '#14100e';
+
+    // --- caudal (tail) fin: sweeps side to side, black-edged, slightly forked ---
+    ctx.save();
+    ctx.translate(-15,0);
+    ctx.rotate(beat*0.45);
+    ctx.fillStyle = BLACK;
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.quadraticCurveTo(-7,-11,-13,-9);
+    ctx.quadraticCurveTo(-9,0,-13,9);
+    ctx.quadraticCurveTo(-7,11,0,0);
+    ctx.fill();
+    ctx.fillStyle = ORANGE;
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.quadraticCurveTo(-6,-9,-11,-7.5);
+    ctx.quadraticCurveTo(-7.5,0,-11,7.5);
+    ctx.quadraticCurveTo(-6,9,0,0);
+    ctx.fill();
+    ctx.restore();
+
+    // --- dorsal fin: spiny front + soft rear, black margin ---
+    ctx.fillStyle = BLACK;
+    ctx.beginPath();
+    ctx.moveTo(8,-7);
+    ctx.quadraticCurveTo(2,-15, -6,-13);
+    ctx.quadraticCurveTo(-10,-11, -13,-5);
+    ctx.lineTo(-4,-6);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = ORANGE_D;
+    ctx.beginPath();
+    ctx.moveTo(7,-7);
+    ctx.quadraticCurveTo(2,-13, -5,-11.5);
+    ctx.quadraticCurveTo(-9,-10, -11.5,-5.5);
+    ctx.lineTo(-4,-6);
+    ctx.closePath(); ctx.fill();
+
+    // --- anal fin (underside, rear) ---
+    ctx.fillStyle = BLACK;
+    ctx.beginPath();
+    ctx.moveTo(-2,6); ctx.quadraticCurveTo(-7,13,-13,6);
+    ctx.closePath(); ctx.fill();
+
+    // --- body: laterally compressed oval, undulating slightly ---
+    ctx.save();
+    ctx.transform(1,0, wave*0.05, 1, 0,0); // subtle body wave (kept small: hitbox is a circle)
+    ctx.fillStyle = ORANGE;
+    ctx.beginPath();
+    ctx.moveTo(16,0);
+    ctx.quadraticCurveTo(12,-10, 0,-11);
+    ctx.quadraticCurveTo(-11,-10.5, -15,0);
+    ctx.quadraticCurveTo(-11,10.5, 0,11);
+    ctx.quadraticCurveTo(12,10, 16,0);
+    ctx.fill();
+    // belly is paler — countershading exists even on reef fish
+    ctx.fillStyle = 'rgba(255,205,150,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(0,5.5,12,4.5,0,0,Math.PI*2);
+    ctx.fill();
+
+    // --- the three white bars, each edged in black (the clownfish signature) ---
+    function bar(cx, topW, botW, lean){
+      ctx.save();
+      ctx.translate(cx,0); ctx.rotate(lean);
+      ctx.fillStyle = BLACK;
+      ctx.beginPath();
+      ctx.moveTo(-topW/2-1.1,-11); ctx.lineTo(topW/2+1.1,-11);
+      ctx.lineTo(botW/2+1.1,11); ctx.lineTo(-botW/2-1.1,11);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = WHITE;
+      ctx.beginPath();
+      ctx.moveTo(-topW/2,-11); ctx.lineTo(topW/2,-11);
+      ctx.lineTo(botW/2,11); ctx.lineTo(-botW/2,11);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    ctx.save();
+    // clip bars to the body outline so they don't spill past the silhouette
+    ctx.beginPath();
+    ctx.moveTo(16,0);
+    ctx.quadraticCurveTo(12,-10, 0,-11);
+    ctx.quadraticCurveTo(-11,-10.5, -15,0);
+    ctx.quadraticCurveTo(-11,10.5, 0,11);
+    ctx.quadraticCurveTo(12,10, 16,0);
+    ctx.clip();
+    bar(9.5, 4.5, 3.0, -0.12);   // head bar, just behind the eye
+    bar(-0.5, 6.5, 3.5, 0.16);   // mid bar, the classic forward-bulging band
+    bar(-11.5, 4.0, 3.0, -0.06); // tail bar
+    ctx.restore();
+    ctx.restore();
+
+    // --- pectoral fin: rows constantly, translucent ---
+    ctx.save();
+    ctx.translate(3,2);
+    ctx.rotate(beat*0.5);
+    ctx.fillStyle = 'rgba(255,170,90,0.62)';
+    ctx.beginPath(); ctx.ellipse(-3,3,6.5,3.2,0.5,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,16,14,0.35)'; ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.ellipse(-3,3,6.5,3.2,0.5,0,Math.PI*2); ctx.stroke();
+    ctx.restore();
+
+    // --- eye: large, dark, with the bright catchlight fish eyes always have ---
+    ctx.fillStyle = BLACK;
+    ctx.beginPath(); ctx.arc(11.5,-2.2,3.1,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#3a2a1e';
+    ctx.beginPath(); ctx.arc(11.5,-2.2,1.9,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(12.5,-3.1,0.95,0,Math.PI*2); ctx.fill();
+
+    // mouth
+    ctx.strokeStyle = ORANGE_D; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(15.6,2.2); ctx.quadraticCurveTo(14,3.4,12.4,3.2); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawShark(x,y,proximity,angle){
+    ctx.save();
+    const scale = SHARK_SCALE;
+    ctx.translate(x,y);
+    ctx.rotate(angle||0);
+    // keep the shark right-side-up when it's swimming leftward
+    if(Math.abs(angle||0) > Math.PI/2) ctx.scale(1,-1);
+    ctx.scale(scale,scale);
+
+    // Sharks are carangiform swimmers: the wave amplitude grows toward the tail while
+    // the head stays comparatively steady. Kept small so the body never leaves its hitbox.
+    const t = elapsed*0.0065;
+    const spineY = px => {
+      const k = Math.max(0, Math.min(1, (10-px)/40));
+      return Math.sin(t + px*0.05) * 2.5 * k*k;
+    };
+
+    // realistic slate countershading — real sharks aren't red, however close they get
+    const DORSAL = '#4a5a63', DORSAL_D = '#39464e', VENTRAL = '#e2e8e8', FIN = '#42525a';
+    const gape = 2 + proximity*7;
+
+    // --- heterocercal caudal fin: upper lobe markedly longer, as in real sharks ---
+    const tb = spineY(SHARK_TAILBASE_L);
+    ctx.save();
+    ctx.translate(SHARK_TAILBASE_L, tb);
+    ctx.rotate(Math.sin(t - 1.2)*0.3);
+    ctx.fillStyle = FIN;
+    ctx.beginPath();
+    ctx.moveTo(2,0);
+    ctx.quadraticCurveTo(-8,-9,-18,-21);   // long upper lobe
+    ctx.quadraticCurveTo(-12,-6,-4,-1);
+    ctx.lineTo(-4,1);
+    ctx.quadraticCurveTo(-11,5,-15,12);    // shorter lower lobe
+    ctx.quadraticCurveTo(-6,5,2,0);
+    ctx.fill();
+    ctx.restore();
+
+    // --- body built directly from the shared girth profile ---
+    ctx.fillStyle = DORSAL;
+    ctx.beginPath();
+    for(let px=SHARK_NOSE_L; px>=SHARK_TAILBASE_L; px-=2.5){
+      const yy = spineY(px) - sharkGirth(px);
+      px===SHARK_NOSE_L ? ctx.moveTo(px,yy) : ctx.lineTo(px,yy);
+    }
+    for(let px=SHARK_TAILBASE_L; px<=SHARK_NOSE_L; px+=2.5){
+      ctx.lineTo(px, spineY(px) + sharkGirth(px));
+    }
+    ctx.closePath(); ctx.fill();
+
+    // ventral counter-shading, with the ragged lateral line real sharks show
+    ctx.save();
+    ctx.beginPath();
+    for(let px=SHARK_NOSE_L; px>=SHARK_TAILBASE_L; px-=2.5){
+      const yy = spineY(px) + sharkGirth(px);
+      px===SHARK_NOSE_L ? ctx.moveTo(px,yy) : ctx.lineTo(px,yy);
+    }
+    for(let px=SHARK_TAILBASE_L; px<=SHARK_NOSE_L; px+=2.5){
+      ctx.lineTo(px, spineY(px) + sharkGirth(px)*0.18 + Math.sin(px*0.4)*0.8);
+    }
+    ctx.closePath();
+    ctx.fillStyle = VENTRAL; ctx.fill();
+    ctx.restore();
+
+    // --- pectoral fin: long, swept, held out from the body ---
+    ctx.fillStyle = FIN;
+    ctx.beginPath();
+    ctx.moveTo(12, spineY(12)+5);
+    ctx.quadraticCurveTo(2, spineY(6)+20, -8, spineY(0)+24);
+    ctx.quadraticCurveTo(2, spineY(6)+11, 4, spineY(4)+6);
+    ctx.closePath(); ctx.fill();
+
+    // --- first dorsal fin: large, swept back ---
+    ctx.beginPath();
+    ctx.moveTo(12, spineY(12)-13);
+    ctx.quadraticCurveTo(6, spineY(6)-31, -6, spineY(-6)-27);
+    ctx.lineTo(-8, spineY(-8)-10);
+    ctx.closePath(); ctx.fill();
+    // second dorsal + pelvic + anal: small, near the tail
+    ctx.fillStyle = DORSAL_D;
+    ctx.beginPath();
+    ctx.moveTo(-18, spineY(-18)-6); ctx.lineTo(-23, spineY(-23)-13);
+    ctx.lineTo(-26, spineY(-26)-5); ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-16, spineY(-16)+6); ctx.lineTo(-22, spineY(-22)+13);
+    ctx.lineTo(-25, spineY(-25)+5); ctx.closePath(); ctx.fill();
+
+    // --- five gill slits, raked back (sharks have 5, not 3) ---
+    ctx.strokeStyle = 'rgba(10,20,24,0.45)'; ctx.lineWidth = 1;
+    for(let i=0;i<5;i++){
+      const gx = 15 - i*3.2;
+      ctx.beginPath();
+      ctx.moveTo(gx, spineY(gx)-8); ctx.quadraticCurveTo(gx-1.5, spineY(gx)-2, gx-2.4, spineY(gx)+4);
+      ctx.stroke();
+    }
+
+    // --- underslung mouth: a shark's jaw sits UNDER the snout, not at the tip ---
+    ctx.fillStyle = '#2b0e10';
+    ctx.beginPath();
+    ctx.moveTo(33, spineY(33)+3.5);
+    ctx.quadraticCurveTo(24, spineY(24)+5+gape, 13, spineY(13)+7);
+    ctx.quadraticCurveTo(24, spineY(24)+5, 33, spineY(33)+4.5);
+    ctx.fill();
+    if(proximity > 0.45){
+      ctx.fillStyle = '#f6f4ef';
+      for(let i=0;i<6;i++){
+        const tx = 30 - i*3.1;
+        const ty = spineY(tx)+4.4;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty); ctx.lineTo(tx-1.5, ty+gape*0.5); ctx.lineTo(tx+1.5, ty+gape*0.5);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+
+    // --- ampullae of Lorenzini: the electroreceptive pores across the snout ---
+    ctx.fillStyle = 'rgba(10,20,24,0.30)';
+    for(let i=0;i<9;i++){
+      const px = 24 + (i%3)*4.5, py = spineY(px) - 4 + Math.floor(i/3)*3.2;
+      ctx.beginPath(); ctx.arc(px,py,0.5,0,Math.PI*2); ctx.fill();
+    }
+
+    // --- eye: small, black, set high and forward ---
+    ctx.fillStyle = '#080a0a';
+    ctx.beginPath(); ctx.ellipse(22, spineY(22)-5, 2, 1.7, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath(); ctx.arc(22.6, spineY(22)-5.6, 0.5, 0, Math.PI*2); ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawRock(x,y,r){
+    ctx.save();
+    ctx.fillStyle = '#3a4d52';
+    ctx.beginPath();
+    ctx.ellipse(x,y,r,r*0.8,0,0,Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle='rgba(0,0,0,0.2)';
+    ctx.beginPath(); ctx.ellipse(x+4,y+4,r*0.6,r*0.4,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  function drawJelly(x,y,r){
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,90,95,0.55)';
+    ctx.beginPath(); ctx.arc(x,y-4,r*0.8,Math.PI,0); ctx.fill();
+    ctx.strokeStyle='rgba(255,90,95,0.55)';
+    for(let i=-2;i<=2;i++){
+      ctx.beginPath();
+      ctx.moveTo(x+i*5, y-2);
+      ctx.lineTo(x+i*5, y+14);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawUrchin(x,y,r){
+    ctx.save();
+    ctx.fillStyle = '#241a2e';
+    ctx.beginPath(); ctx.arc(x,y,r*0.55,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#3d2a4a';
+    ctx.lineWidth = 1.6;
+    const spikes = 12;
+    for(let i=0;i<spikes;i++){
+      const a = (i/spikes)*Math.PI*2 + elapsed*0.0004;
+      ctx.beginPath();
+      ctx.moveTo(x+Math.cos(a)*r*0.5, y+Math.sin(a)*r*0.5);
+      ctx.lineTo(x+Math.cos(a)*r*1.15, y+Math.sin(a)*r*1.15);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawEel(x,y,r){
+    ctx.save();
+    const segs = 5;
+    ctx.strokeStyle = '#4a7a4f';
+    ctx.lineWidth = r*0.55;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for(let i=0;i<=segs;i++){
+      const sx = x + i*10;
+      const sy = y + Math.sin(elapsed*0.006 + i*0.9)*6;
+      if(i===0) ctx.moveTo(sx,sy); else ctx.lineTo(sx,sy);
+    }
+    ctx.stroke();
+    // head
+    ctx.fillStyle = '#5c9a63';
+    ctx.beginPath(); ctx.arc(x,y,r*0.5,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath(); ctx.arc(x-2,y-2,1.6,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // idle background render for menu
+  function idleDraw(){
+    computeBounds();
+    if(!running) draw(16);
+    requestAnimationFrame(idleDraw);
+  }
+  requestAnimationFrame(idleDraw);
+
+})();
+</script>
+</body>
+</html>
